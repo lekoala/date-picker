@@ -2223,6 +2223,9 @@
       this._attributeObserver = null;
       this.onAttributesChanged = null;
       this.availability = null;
+      this.orderError = null;
+      this._error = "";
+      this._announce = false;
       this._generatedDefault = null;
     }
     setLocale(locale) {
@@ -2293,6 +2296,7 @@
     }
     setMessages(messages) {
       this.messages = messages || {};
+      this.project();
     }
     format(value) {
       return this.adapter.format(value);
@@ -2343,7 +2347,7 @@
       this._status = "editing";
       if (this.hidden)
         this.hidden.value = "";
-      this.setValidity(this.messages.invalidDate);
+      this._setError("invalidDate");
     }
     draftDate() {
       const text = this.input.value.trim();
@@ -2406,55 +2410,56 @@
       this._formatEntry(event);
       const text = input.value.trim();
       const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
-      if (text === canonical) {
-        this._status = "clean";
-        if (this.hidden)
-          this.hidden.value = this.canonical;
-        this.setValidity("");
-        return;
-      }
-      this._status = "editing";
+      this._status = text === canonical ? "clean" : "editing";
       if (this.hidden)
-        this.hidden.value = "";
-      if (!text) {
-        this.setValidity("");
-        return;
-      }
-      this.setValidity(this.messages.invalidDate);
+        this.hidden.value = text === canonical ? this.canonical : "";
+      this._setError(text && text !== canonical ? "invalidDate" : "");
     }
-    setValidity(message = "", options = {}) {
-      setInputValidity(this.input, message, options);
+    recheck() {
+      if (this._status !== "clean" || this.input.matches(":disabled"))
+        return;
+      const answer = this.canonical ? this.availability?.(this.canonical) : null;
+      this._setError(answer?.status === "disabled" ? answer.code || "unavailableDate" : "", true);
+    }
+    _setError(code, announce = false) {
+      this._error = code;
+      this._announce = announce;
+      this.project();
+    }
+    project() {
+      const order = this._status === "clean" ? this.orderError?.() ?? "" : "";
+      const code = this._error || order;
+      const announce = this._error ? this._announce : Boolean(order);
+      setInputValidity(this.input, code ? this.messages[code] : "", { announce });
     }
     commit(options = {}) {
       const input = this.input;
       if (input.matches(":disabled") || options.user && !isEditable(input))
         return { status: "skip" };
       const text = input.value.trim();
-      if (!text) {
-        this.setValidity("");
+      if (!text)
         return { status: "clear", value: "" };
-      }
       const parsed = this.adapter.parse(text);
       if (!parsed)
-        return this._fail(this.messages.invalidDate);
+        return this._fail("invalidDate");
       const answer = this.availability?.(parsed) ?? { status: "enabled" };
       if (answer.status === "unknown" && options.unknown !== "unavailable") {
         if (this.hidden)
           this.hidden.value = "";
-        this.setValidity(this.messages.checkingDate);
         this._status = "pending";
+        this._setError("checkingDate");
         return { status: "pending", date: parsed };
       }
       if (answer.status !== "enabled") {
-        return { ...this._fail(answer.message || this.messages.unavailableDate), date: parsed };
+        return { ...this._fail(answer.code || "unavailableDate"), date: parsed };
       }
       return { status: "ok", value: parsed, date: parsed };
     }
-    _fail(message) {
+    _fail(code) {
       if (this.hidden)
         this.hidden.value = "";
-      this.setValidity(message, { announce: true });
       this._status = "invalid";
+      this._setError(code, true);
       return { status: "invalid" };
     }
     setCanonical(value, options = {}) {
@@ -2468,7 +2473,7 @@
       if (options.format !== false)
         this.input.value = next ? this.adapter.format(next) : "";
       this._entryText = this.input.value;
-      this.setValidity("");
+      this._setError("");
     }
     restoreDefault() {
       const text = String(this.input.defaultValue ?? "").trim();
@@ -2480,7 +2485,7 @@
       this._status = "clean";
       this._attributeObserver?.disconnect();
       this._attributeObserver = null;
-      this.setValidity("");
+      setInputValidity(input, "");
       if (this._generatedMaxLength !== null)
         input.removeAttribute("maxlength");
       if (this._generatedPlaceholder)
@@ -2564,7 +2569,7 @@
       this._value = "";
       this._fields = [];
       this._range = null;
-      this._orderTags = new Set;
+      this._orderOwner = "";
       this._timeFields = [null, null];
       this._timeOrderOwned = new Set;
       this._previewDate = "";
@@ -2638,6 +2643,7 @@
           this._revalidateCurrent();
         };
         field.availability = (date) => this._availabilityOf(date);
+        field.orderError = () => this._orderError(field);
         field.setupFormValue();
         return field;
       });
@@ -2901,13 +2907,14 @@
       const messages = this.messages;
       for (const field of this._fields)
         field.setMessages(messages);
+      const timeOwner = this._timeFields.findIndex((input) => input != null && this._timeOrderOwned.has(input));
+      if (timeOwner !== -1)
+        this._revalidateTimeOrder(timeOwner === 1 ? "end" : "start");
       this._panel?.setAttribute("aria-label", messages.calendar);
       const field = this._fields[0];
       if (this._formatHint && field)
         this._formatHint.textContent = `${messages.formatHint}: ${field.placeholder}`;
       this._refreshButtonLabel();
-      if (this._session)
-        this.validate();
     }
     get source() {
       return this._source;
@@ -3058,11 +3065,6 @@
     }
     _onFieldInput(field, event) {
       field.handleInput(event);
-      if (!field.endpoint)
-        return;
-      this._orderTags.delete(field.endpoint);
-      if (!field.isDirty)
-        this._revalidateRange(field.endpoint);
     }
     _activateValue(date) {
       const field = this._singleField();
@@ -3187,7 +3189,7 @@
       }
       this._syncHighlight();
       this._refreshButtonLabel();
-      this._revalidateRange(transition.endpoint);
+      this._blameOrder(transition.endpoint);
       if (!moved.length)
         return;
       this._emitRangeChange();
@@ -3319,7 +3321,7 @@
       if (status !== "disabled")
         return { status };
       const outsideBounds = Boolean(calendar.min && compareDates(date, calendar.min) < 0) || Boolean(calendar.max && compareDates(date, calendar.max) > 0);
-      return { status, message: outsideBounds ? this.messages.outOfRangeDate : this.messages.unavailableDate };
+      return { status, code: outsideBounds ? "outOfRangeDate" : "unavailableDate" };
     }
     _commitEntry(field, options = {}) {
       const which = field.endpoint;
@@ -3331,11 +3333,6 @@
           calendar.display = display;
         if (result.status === "pending")
           calendar.ensureDate(result.date);
-      }
-      if (result.status === "invalid" || result.status === "pending") {
-        if (which)
-          this._orderTags.delete(which);
-        return;
       }
       if (result.status !== "ok" && result.status !== "clear")
         return;
@@ -3350,14 +3347,6 @@
       if (field.isDirty)
         this._commitEntry(field, { user: true });
     }
-    _recheckCommitted(field) {
-      if (field.status !== "clean" || field.input.matches(":disabled"))
-        return;
-      if (field.endpoint && this._orderTags.has(field.endpoint))
-        return;
-      const answer = field.canonical ? this._availabilityOf(field.canonical) : null;
-      field.setValidity(answer?.status === "disabled" ? answer.message : "", { announce: true });
-    }
     _revalidateCurrent(failed) {
       for (const field of this._fields) {
         if (field.status === "pending") {
@@ -3365,7 +3354,7 @@
           const lost = Boolean(failed && date && compareDates(date, failed.start) >= 0 && compareDates(date, failed.end) <= 0);
           this._commitEntry(field, { unknown: lost ? "unavailable" : "pending" });
         } else {
-          this._recheckCommitted(field);
+          field.recheck();
         }
       }
     }
@@ -3388,7 +3377,7 @@
         this._syncHighlight();
         this._refreshButtonLabel();
       }
-      this._revalidateRange(which);
+      this._blameOrder(which);
       if (changed) {
         this._emitRangeChange();
         if (options.emit) {
@@ -3406,8 +3395,7 @@
       this._fields[1].setCanonical(end || "", { format: options.format !== false });
       this._syncHighlight();
       this._refreshButtonLabel();
-      this._revalidateRange("start");
-      this._revalidateRange("end");
+      this._blameOrder("end");
       if (options.emit !== false)
         this._emitRangeChange();
     }
@@ -3429,24 +3417,18 @@
       this._calendar.removeAttribute("data-range-preview");
       this._calendar.highlightedRange = this._displayRange();
     }
-    _revalidateRange(which) {
-      if (!this._range)
-        return;
-      const { start, end } = this._range;
-      const inverted = Boolean(start && end && compareDates(end, start) < 0);
-      for (const field of this._fields) {
-        const bound = field.endpoint;
-        if (!bound)
-          continue;
-        const message = bound === "end" ? this.messages.rangeOrderEnd : this.messages.rangeOrderStart;
-        if (inverted && bound === which) {
-          field.setValidity(message, { announce: true });
-          this._orderTags.add(bound);
-        } else if (this._orderTags.has(bound)) {
-          field.setValidity("");
-          this._orderTags.delete(bound);
-        }
-      }
+    _blameOrder(which) {
+      this._orderOwner = which;
+      for (const field of this._fields)
+        field.project();
+    }
+    _orderError(field) {
+      if (!field.endpoint || field.endpoint !== this._orderOwner)
+        return "";
+      const [start, end] = this._fields;
+      if (!start?.canonical || !end?.canonical || compareDates(end.canonical, start.canonical) >= 0)
+        return "";
+      return field.endpoint === "end" ? "rangeOrderEnd" : "rangeOrderStart";
     }
     _revalidateTimeOrder(which) {
       const [startInput, endInput] = this._timeFields;
@@ -3579,7 +3561,7 @@
         if (field.isDirty)
           this._commitEntry(field);
         else
-          this._recheckCommitted(field);
+          field.recheck();
       }
       const calendar = this._calendar;
       for (const date of this._unknownDates()) {
@@ -3589,8 +3571,7 @@
       }
       this._revalidateCurrent();
       if (this._range) {
-        this._revalidateRange("start");
-        this._revalidateRange("end");
+        this._blameOrder("end");
       } else {
         this._revalidateTimeOrder("start");
         this._revalidateTimeOrder("end");

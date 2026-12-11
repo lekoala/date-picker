@@ -28,6 +28,12 @@ export function setInputValidity(input, message = "", options = {}) {
 }
 
 /**
+ * Why a field is invalid. A code is a `messages` key: it is translated only
+ * when projected, so a messages change re-projects without revalidating.
+ * @typedef {"invalidDate" | "checkingDate" | "unavailableDate" | "outOfRangeDate" | "rangeOrderStart" | "rangeOrderEnd"} ValidityCode
+ */
+
+/**
  * Owns the whole enhancement of one date field inside a picker: the visible
  * input, its hidden canonical ISO field, its calendar trigger, the attributes
  * the enhancement generates (combobox ARIA, placeholder, inputmode,
@@ -85,10 +91,17 @@ export class DateFieldController {
     this.onAttributesChanged = null;
     /**
      * Synchronous availability of a parsed date, read from the data already
-     * loaded. A `disabled` answer carries the validity message to report.
-     * @type {((date: string) => {status: "enabled" | "disabled" | "unknown", message?: string}) | null}
+     * loaded. A `disabled` answer carries the validity code to report.
+     * @type {((date: string) => {status: "enabled" | "disabled" | "unknown", code?: ValidityCode}) | null}
      */
     this.availability = null;
+    /** Cross-field error the coordinator assigns to this field (range order),
+     * or "". Only a clean field shows it. @type {(() => ValidityCode | "") | null} */
+    this.orderError = null;
+    /** This field's own error (draft, pending, availability), or "". @type {ValidityCode | ""} */
+    this._error = "";
+    /** Whether the own error is announced through `aria-invalid`. */
+    this._announce = false;
     /** Canonical value behind a `defaultValue` the enhancement generated, or null. @type {string | null} */
     this._generatedDefault = null;
   }
@@ -198,6 +211,7 @@ export class DateFieldController {
   /** @param {Record<string, string>} messages */
   setMessages(messages) {
     this.messages = messages || {};
+    this.project();
   }
 
   /** @param {string} value */
@@ -270,7 +284,7 @@ export class DateFieldController {
     this._entryText = text;
     this._status = "editing";
     if (this.hidden) this.hidden.value = "";
-    this.setValidity(this.messages.invalidDate);
+    this._setError("invalidDate");
   }
 
   /** The date the current text parses to, or "". */
@@ -369,24 +383,40 @@ export class DateFieldController {
     this._formatEntry(event);
     const text = input.value.trim();
     const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
-    if (text === canonical) {
-      this._status = "clean";
-      if (this.hidden) this.hidden.value = this.canonical;
-      this.setValidity("");
-      return;
-    }
-    this._status = "editing";
-    if (this.hidden) this.hidden.value = "";
-    if (!text) {
-      this.setValidity("");
-      return;
-    }
-    this.setValidity(this.messages.invalidDate);
+    this._status = text === canonical ? "clean" : "editing";
+    if (this.hidden) this.hidden.value = text === canonical ? this.canonical : "";
+    // Mid-correction typing keeps the submission gate but is not announced.
+    this._setError(text && text !== canonical ? "invalidDate" : "");
   }
 
-  /** @param {string} [message] @param {{announce?: boolean}} [options] */
-  setValidity(message = "", options = {}) {
-    setInputValidity(this.input, message, options);
+  /**
+   * Recheck the committed value against the current availability (§11.1).
+   * The value and its hidden ISO are trusted and never change here: a refused
+   * value only reports its validity.
+   */
+  recheck() {
+    if (this._status !== "clean" || this.input.matches(":disabled")) return;
+    const answer = this.canonical ? this.availability?.(this.canonical) : null;
+    this._setError(answer?.status === "disabled" ? answer.code || "unavailableDate" : "", true);
+  }
+
+  /** @param {ValidityCode | ""} code @param {boolean} [announce] */
+  _setError(code, announce = false) {
+    this._error = code;
+    this._announce = announce;
+    this.project();
+  }
+
+  /**
+   * The single writer of this field's validity, which the picker owns from
+   * connect (§11.4): the field's own error first, then the cross-field order
+   * error, which only a clean field shows (a draft is judged on its own).
+   */
+  project() {
+    const order = this._status === "clean" ? (this.orderError?.() ?? "") : "";
+    const code = this._error || order;
+    const announce = this._error ? this._announce : Boolean(order);
+    setInputValidity(this.input, code ? this.messages[code] : "", { announce });
   }
 
   /**
@@ -407,31 +437,28 @@ export class DateFieldController {
     const input = this.input;
     if (input.matches(":disabled") || (options.user && !isEditable(input))) return { status: "skip" };
     const text = input.value.trim();
-    if (!text) {
-      this.setValidity("");
-      return { status: "clear", value: "" };
-    }
+    if (!text) return { status: "clear", value: "" };
     const parsed = this.adapter.parse(text);
-    if (!parsed) return this._fail(this.messages.invalidDate);
+    if (!parsed) return this._fail("invalidDate");
     const answer = this.availability?.(parsed) ?? { status: "enabled" };
     if (answer.status === "unknown" && options.unknown !== "unavailable") {
       if (this.hidden) this.hidden.value = "";
       // Not an error yet: the submission gate holds, nothing is announced.
-      this.setValidity(this.messages.checkingDate);
       this._status = "pending";
+      this._setError("checkingDate");
       return { status: "pending", date: parsed };
     }
     if (answer.status !== "enabled") {
-      return { ...this._fail(answer.message || this.messages.unavailableDate), date: parsed };
+      return { ...this._fail(answer.code || "unavailableDate"), date: parsed };
     }
     return { status: "ok", value: parsed, date: parsed };
   }
 
-  /** @param {string} message @returns {{status: "invalid"}} */
-  _fail(message) {
+  /** @param {ValidityCode} code @returns {{status: "invalid"}} */
+  _fail(code) {
     if (this.hidden) this.hidden.value = "";
-    this.setValidity(message, { announce: true });
     this._status = "invalid";
+    this._setError(code, true);
     return { status: "invalid" };
   }
 
@@ -448,7 +475,7 @@ export class DateFieldController {
     if (this.hidden) this.hidden.value = next;
     if (options.format !== false) this.input.value = next ? this.adapter.format(next) : "";
     this._entryText = this.input.value;
-    this.setValidity("");
+    this._setError("");
   }
 
   /** Restore value from `input.defaultValue` (native form reset). */
@@ -468,7 +495,7 @@ export class DateFieldController {
     this._status = "clean";
     this._attributeObserver?.disconnect();
     this._attributeObserver = null;
-    this.setValidity("");
+    setInputValidity(input, "");
     if (this._generatedMaxLength !== null) input.removeAttribute("maxlength");
     if (this._generatedPlaceholder) input.removeAttribute("placeholder");
     if (this._generatedInputMode) input.removeAttribute("inputmode");

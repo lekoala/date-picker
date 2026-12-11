@@ -331,7 +331,7 @@ Disconnect is teardown. It guarantees a working native field, not a restoration 
 - what the component added at connect is removed (`role`, the `aria-*` it set, a generated `placeholder`, `inputmode` or `maxlength`), and the authored `aria-describedby` is restored;
 - custom validity and `aria-invalid` are cleared, so a component error never blocks the native form.
 
-While enhanced, the picker owns custom validity and `aria-invalid` on its date inputs: each commit and revalidation overwrites them. Application rules about which dates are acceptable belong in `isDateDisabled`, `dateState` or the source, which report through `unavailableDate`. Ownership starts at connect: an `aria-invalid` present in the HTML is replaced by the picker's own state.
+While enhanced, the picker owns custom validity and `aria-invalid` on its date inputs: each commit and revalidation overwrites them. One projection per field writes them (`DateFieldController.project()`), from error codes rather than translated messages: the field's own error first (draft, pending, availability), then the range order error, which only a clean field shows and which is blamed on the bound modified last. A messages change re-projects the codes; it commits and revalidates nothing. Application rules about which dates are acceptable belong in `isDateDisabled`, `dateState` or the source, which report through `unavailableDate`. Ownership starts at connect: an `aria-invalid` present in the HTML is replaced by the picker's own state.
 
 Changes made to those attributes while enhanced or detached are not tracked.
 

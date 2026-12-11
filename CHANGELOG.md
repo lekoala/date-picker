@@ -23,6 +23,8 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 
 ### Fixed
 
+- A `messages` change (instance or global defaults) re-translates the picker's validity messages without committing a draft the user is still typing. It previously ran `validate()`, which committed and announced the draft.
+- A range bound that is both refused by the source and inverted reports its own availability error rather than the order error: a field's own error always comes first.
 - In range mode, reopening the popup with `show()` (no endpoint) after a first pick resumes on the bound the workflow moved to (end), like the focus restore on close, instead of the last focused bound.
 - A source load ending while the user types in the calendar's year field no longer overwrites the typed text: a load only repaints the days.
 - Picker notifications are final: a calendar pick closes the popup before `valuechange`/`rangechange` and the synthetic `input`/`change`/`close` are dispatched, so a listener sees the popup in its final state and can reopen it. The deferred focus restore no longer takes back a focus a listener moved elsewhere (for example to the next field). A typed range commit settles the order validity before `rangechange`. A value or range assigned by a `close` listener is the last `valuechange`/`rangechange`: the pick's own notification is dropped once superseded.

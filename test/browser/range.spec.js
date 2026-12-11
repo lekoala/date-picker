@@ -201,6 +201,30 @@ test("picker.range assigns atomically with a single rangechange", async ({ page 
   });
 });
 
+test("a messages change re-projects validity without committing a draft", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("stay-picker").range = { start: "2026-09-10", end: "2026-09-15" };
+  });
+  await page.fill("#stay-start", "20/09/2026");
+  await page.locator("#stay-start").blur();
+  // The end bound holds a draft the user is still typing.
+  await page.fill("#stay-end", "2");
+  await page.evaluate(() => {
+    document.getElementById("stay-picker").messages = { rangeOrderStart: "Order!", invalidDate: "Bad!" };
+  });
+  const state = await page.evaluate(() => {
+    const start = document.getElementById("stay-start");
+    const end = document.getElementById("stay-end");
+    return {
+      start: [start.validationMessage, start.getAttribute("aria-invalid")],
+      end: [end.value, end.validationMessage, end.getAttribute("aria-invalid")],
+    };
+  });
+  expect(state.start).toEqual(["Order!", "true"]);
+  // Still a draft: translated, not committed, so not announced.
+  expect(state.end).toEqual(["2", "Bad!", null]);
+});
+
 test("typing start past end keeps both values and flags the modified bound", async ({ page }) => {
   await page.evaluate(() => {
     document.getElementById("stay-picker").range = { start: "2026-09-10", end: "2026-09-15" };

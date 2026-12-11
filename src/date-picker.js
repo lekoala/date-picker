@@ -60,8 +60,8 @@ export class DatePickerElement extends HTMLElement {
     this._fields = [];
     /** @type {DateRangeController | null} */
     this._range = null;
-    /** Range bounds currently holding our order error. @type {Set<"start" | "end">} */
-    this._orderTags = new Set();
+    /** Range bound an inverted pair is blamed on: the one modified last. @type {"" | "start" | "end"} */
+    this._orderOwner = "";
     /** Native time companions, [start, end]. @type {[HTMLInputElement | null, HTMLInputElement | null]} */
     this._timeFields = [null, null];
     /** Time inputs currently holding our order error. @type {Set<HTMLInputElement>} */
@@ -159,6 +159,7 @@ export class DatePickerElement extends HTMLElement {
         this._revalidateCurrent();
       };
       field.availability = (date) => this._availabilityOf(date);
+      field.orderError = () => this._orderError(field);
       field.setupFormValue();
       return field;
     });
@@ -465,13 +466,16 @@ export class DatePickerElement extends HTMLElement {
 
   _refreshMessages() {
     const messages = this.messages;
+    // Validity follows without a revalidation: each field re-projects its
+    // codes, and a time order error is rewritten in the new messages.
     for (const field of this._fields) field.setMessages(messages);
+    const timeOwner = this._timeFields.findIndex((input) => input != null && this._timeOrderOwned.has(input));
+    if (timeOwner !== -1) this._revalidateTimeOrder(timeOwner === 1 ? "end" : "start");
     this._panel?.setAttribute("aria-label", messages.calendar);
     const field = this._fields[0];
     if (this._formatHint && field)
       this._formatHint.textContent = `${messages.formatHint}: ${field.placeholder}`;
     this._refreshButtonLabel();
-    if (this._session) void this.validate();
   }
 
   /** @public @returns {import("./date-calendar.js").DateSource | null} */
@@ -684,10 +688,6 @@ export class DatePickerElement extends HTMLElement {
     // Raw text is no longer the validated canonical value: the old ISO must
     // never submit (requestSubmit/FormData can bypass blur/change).
     field.handleInput(event);
-    if (!field.endpoint) return;
-    // handleInput() rewrites the custom validity: any order error is gone.
-    this._orderTags.delete(field.endpoint);
-    if (!field.isDirty) this._revalidateRange(field.endpoint);
   }
 
   /** Single mode: an accepted activation commits the value. A programmatic
@@ -866,7 +866,7 @@ export class DatePickerElement extends HTMLElement {
     }
     this._syncHighlight();
     this._refreshButtonLabel();
-    this._revalidateRange(transition.endpoint);
+    this._blameOrder(transition.endpoint);
     if (!moved.length) return;
     this._emitRangeChange();
     for (const field of moved) {
@@ -1025,7 +1025,7 @@ export class DatePickerElement extends HTMLElement {
    * synchronously from the data already loaded (§11.1). Bounds and business
    * rules are different answers: the user can fix a bound, not a rule.
    * @param {string} date
-   * @returns {{status: "enabled" | "disabled" | "unknown", message?: string}}
+   * @returns {{status: "enabled" | "disabled" | "unknown", code?: import("./date-field.js").ValidityCode}}
    */
   _availabilityOf(date) {
     const calendar = this._calendar;
@@ -1035,7 +1035,7 @@ export class DatePickerElement extends HTMLElement {
     const outsideBounds =
       Boolean(calendar.min && compareDates(date, calendar.min) < 0) ||
       Boolean(calendar.max && compareDates(date, calendar.max) > 0);
-    return { status, message: outsideBounds ? this.messages.outOfRangeDate : this.messages.unavailableDate };
+    return { status, code: outsideBounds ? "outOfRangeDate" : "unavailableDate" };
   }
 
   /**
@@ -1054,11 +1054,6 @@ export class DatePickerElement extends HTMLElement {
       if (calendar.display !== display) calendar.display = display;
       if (result.status === "pending") void calendar.ensureDate(result.date);
     }
-    if (result.status === "invalid" || result.status === "pending") {
-      // A parse, availability or pending message replaced any order error.
-      if (which) this._orderTags.delete(which);
-      return;
-    }
     if (result.status !== "ok" && result.status !== "clear") return;
     const value = result.value || "";
     const format = result.status === "ok";
@@ -1072,22 +1067,6 @@ export class DatePickerElement extends HTMLElement {
    * @param {DateFieldController} field */
   _commitTyped(field) {
     if (field.isDirty) this._commitEntry(field, { user: true });
-  }
-
-  /**
-   * Recheck an untouched canonical value against the current availability.
-   * The value and its hidden ISO are trusted and never change here (§11.1);
-   * a refused value only reports its validity. An order error owns the
-   * validity of a range bound and is left alone.
-   * @param {DateFieldController} field
-   */
-  _recheckCommitted(field) {
-    if (field.status !== "clean" || field.input.matches(":disabled")) return;
-    if (field.endpoint && this._orderTags.has(field.endpoint)) return;
-    const answer = field.canonical ? this._availabilityOf(field.canonical) : null;
-    // The picker owns validity and aria-invalid from connect (§11.4): the
-    // current answer overwrites whatever was there.
-    field.setValidity(answer?.status === "disabled" ? answer.message : "", { announce: true });
   }
 
   /**
@@ -1106,7 +1085,7 @@ export class DatePickerElement extends HTMLElement {
         );
         this._commitEntry(field, { unknown: lost ? "unavailable" : "pending" });
       } else {
-        this._recheckCommitted(field);
+        field.recheck();
       }
     }
   }
@@ -1141,7 +1120,7 @@ export class DatePickerElement extends HTMLElement {
       this._refreshButtonLabel();
     }
     // Validity is part of the result: settle it before notifying.
-    this._revalidateRange(which);
+    this._blameOrder(which);
     if (changed) {
       this._emitRangeChange();
       if (options.emit) {
@@ -1161,8 +1140,7 @@ export class DatePickerElement extends HTMLElement {
     this._fields[1].setCanonical(end || "", { format: options.format !== false });
     this._syncHighlight();
     this._refreshButtonLabel();
-    this._revalidateRange("start");
-    this._revalidateRange("end");
+    this._blameOrder("end");
     if (options.emit !== false) this._emitRangeChange();
   }
 
@@ -1192,27 +1170,24 @@ export class DatePickerElement extends HTMLElement {
   }
 
   /**
-   * Cross-bound validity: the order error is attributed to the bound that was
-   * just modified; the other bound only loses a stale order error, never its
-   * independent parse/source validity.
+   * Cross-bound validity: an inverted pair is blamed on the bound modified
+   * last, and both fields re-project, so the other bound loses a stale order
+   * error but never its own parse or availability error.
    * @param {"start" | "end"} which
    */
-  _revalidateRange(which) {
-    if (!this._range) return;
-    const { start, end } = this._range;
-    const inverted = Boolean(start && end && compareDates(end, start) < 0);
-    for (const field of this._fields) {
-      const bound = field.endpoint;
-      if (!bound) continue;
-      const message = bound === "end" ? this.messages.rangeOrderEnd : this.messages.rangeOrderStart;
-      if (inverted && bound === which) {
-        field.setValidity(message, { announce: true });
-        this._orderTags.add(bound);
-      } else if (this._orderTags.has(bound)) {
-        field.setValidity("");
-        this._orderTags.delete(bound);
-      }
-    }
+  _blameOrder(which) {
+    this._orderOwner = which;
+    for (const field of this._fields) field.project();
+  }
+
+  /** The order error of one field: only the blamed bound of an inverted pair.
+   * @param {DateFieldController} field
+   * @returns {import("./date-field.js").ValidityCode | ""} */
+  _orderError(field) {
+    if (!field.endpoint || field.endpoint !== this._orderOwner) return "";
+    const [start, end] = this._fields;
+    if (!start?.canonical || !end?.canonical || compareDates(end.canonical, start.canonical) >= 0) return "";
+    return field.endpoint === "end" ? "rangeOrderEnd" : "rangeOrderStart";
   }
 
   /**
@@ -1394,7 +1369,7 @@ export class DatePickerElement extends HTMLElement {
     // rechecked and keeps its hidden ISO (§11.1).
     for (const field of fields) {
       if (field.isDirty) this._commitEntry(field);
-      else this._recheckCommitted(field);
+      else field.recheck();
     }
     // Wait for every date still unknown, one month at a time: the calendar
     // runs one load at a time and a newer load cancels the older one.
@@ -1406,11 +1381,10 @@ export class DatePickerElement extends HTMLElement {
     }
     // Nothing decided before the wait is applied: re-read the current state.
     this._revalidateCurrent();
-    // Start then end, so an inversion ends reported on "end". A programmatic
-    // time change resyncs here too.
+    // An inversion ends reported on "end". A programmatic time change
+    // resyncs here too.
     if (this._range) {
-      this._revalidateRange("start");
-      this._revalidateRange("end");
+      this._blameOrder("end");
     } else {
       this._revalidateTimeOrder("start");
       this._revalidateTimeOrder("end");
