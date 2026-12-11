@@ -2257,9 +2257,7 @@
       this.hidden = null;
       this.canonical = "";
       this.status = "clean";
-      this._validityMessage = "";
-      this._ariaInvalidOwned = false;
-      this._originalName = input.getAttribute("name") || "";
+      this._originalName = null;
       this._attributeObserver = null;
       this.onAttributesChanged = null;
       this.availability = null;
@@ -2307,46 +2305,39 @@
     }
     setupFormValue() {
       const input = this.input;
-      this._originalName = input.getAttribute("name") || "";
+      const name = input.getAttribute("name");
+      this._originalName = name;
+      if (name) {
+        const hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.name = name;
+        hidden.value = this.canonical;
+        const form = input.getAttribute("form");
+        if (form !== null)
+          hidden.setAttribute("form", form);
+        input.insertAdjacentElement("afterend", hidden);
+        this.hidden = hidden;
+      }
+      if (name !== null)
+        input.removeAttribute("name");
       this._attributeObserver = new MutationObserver(() => this.onAttributesChanged?.());
-      this._attributeObserver.observe(input, {
-        attributes: true,
-        attributeFilter: ["disabled", "readonly", "name", "form"]
-      });
+      this._attributeObserver.observe(input, { attributes: true, attributeFilter: ["disabled", "readonly"] });
       this.syncInputState();
     }
     syncInputState() {
-      const input = this.input;
-      const name = input.getAttribute("name");
-      if (name !== null) {
-        if (name) {
-          if (!this.hidden) {
-            const hidden = document.createElement("input");
-            hidden.type = "hidden";
-            hidden.value = this.canonical;
-            input.insertAdjacentElement("afterend", hidden);
-            this.hidden = hidden;
-          }
-          if (this.hidden)
-            this.hidden.name = name;
-        } else if (this.hidden) {
-          this.hidden.removeAttribute("name");
-        }
-        input.removeAttribute("name");
-      }
-      if (this.hidden) {
-        if (input.hasAttribute("form"))
-          this.hidden.setAttribute("form", input.getAttribute("form") || "");
-        else
-          this.hidden.removeAttribute("form");
-        this.hidden.disabled = input.disabled;
-      }
+      if (this.hidden)
+        this.hidden.disabled = this.input.disabled;
     }
     get isDirty() {
-      if (this.status !== "clean")
-        return true;
-      const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
-      return this.input.value.trim() !== canonical;
+      return this.status !== "clean";
+    }
+    setDraft(text) {
+      this.input.value = text;
+      this._entryText = text;
+      this.status = "editing";
+      if (this.hidden)
+        this.hidden.value = "";
+      this.setValidity(this.messages.invalidDate);
     }
     draftDate() {
       const text = this.input.value.trim();
@@ -2426,8 +2417,6 @@
       this.setValidity(this.messages.invalidDate);
     }
     setValidity(message = "", options = {}) {
-      this._validityMessage = message || "";
-      this._ariaInvalidOwned = Boolean(message && options.announce);
       setInputValidity(this.input, message, options);
     }
     commit(options = {}) {
@@ -2484,25 +2473,13 @@
       this.status = "clean";
       this._attributeObserver?.disconnect();
       this._attributeObserver = null;
-      if (this._validityMessage && this.input.validationMessage === this._validityMessage) {
-        this.setValidity("");
-      } else if (this._ariaInvalidOwned) {
-        this.input.removeAttribute("aria-invalid");
-      }
-      this._validityMessage = "";
-      this._ariaInvalidOwned = false;
+      this.setValidity("");
       if (this._generatedMaxLength !== null)
         this.input.removeAttribute("maxlength");
       this._generatedMaxLength = null;
-      if (this.hidden) {
-        const hiddenName = this.hidden.getAttribute("name");
-        if (hiddenName)
-          this.input.setAttribute("name", hiddenName);
-        else
-          this.input.removeAttribute("name");
-      } else if (this._originalName) {
+      if (this._originalName !== null)
         this.input.setAttribute("name", this._originalName);
-      }
+      this._originalName = null;
       this.hidden?.remove();
       this.hidden = null;
     }
@@ -2683,7 +2660,7 @@
       else if (!input.value)
         this._setValue("", { emit: false, format: false });
       else
-        this._field.setValidity(this.messages.invalidDate);
+        this._field.setDraft(input.value);
       if (this._field.hidden)
         this._field.hidden.defaultValue = this._value;
       this._field.adoptDefault();
@@ -2717,6 +2694,10 @@
       const endInput = this.querySelector(":scope > input[data-range-end]");
       if (!(startInput instanceof HTMLInputElement) || !(endInput instanceof HTMLInputElement)) {
         console.warn("<date-picker range> expects direct child inputs marked [data-range-start] and [data-range-end]");
+        return;
+      }
+      if (startInput.form !== endInput.form) {
+        console.warn("<date-picker range> bounds must belong to the same form; leaving them native");
         return;
       }
       this._connected = true;
@@ -2756,8 +2737,7 @@
       ]) {
         if (!text.trim() || isDate(initial))
           continue;
-        this._fields[index].input.value = text;
-        this._fields[index].setValidity(this.messages.invalidDate);
+        this._fields[index].setDraft(text);
       }
       if (this._fields[0].hidden)
         this._fields[0].hidden.defaultValue = this._range.start;
@@ -3133,29 +3113,19 @@
       this._refreshLocale();
       this._refreshButtonLabel();
     }
-    _bindPopup(signal, entries, restoreAll) {
+    _bindPopup(signal, form, restore) {
       this.ownerDocument.addEventListener("pointerdown", (event) => {
         if (!this._open || event.composedPath().includes(this))
           return;
         this.hide(false);
       }, { capture: true, signal });
-      this.ownerDocument.addEventListener("reset", (event) => {
-        if (!(event.target instanceof HTMLFormElement))
-          return;
-        const affected = entries.filter((entry) => entry.input && entry.input.form === event.target);
-        if (!affected.length)
-          return;
+      form?.addEventListener("reset", (event) => {
         this.hide(false);
         queueMicrotask(guard(signal, () => {
-          if (event.defaultPrevented)
-            return;
-          if (affected.length === entries.length)
-            restoreAll();
-          else
-            for (const entry of affected)
-              this._restoreRangeBound(entry.bound);
+          if (!event.defaultPrevented)
+            restore();
         }));
-      }, { capture: true, signal });
+      }, { signal });
       this.addEventListener("keydown", (event) => this._onEscape(event), { signal });
     }
     _bind() {
@@ -3212,7 +3182,7 @@
         this._restoreFocus();
       };
       this._bindRevalidation(calendar, signal);
-      this._bindPopup(signal, [{ input: this._input, bound: "", field: this._field }], () => this._restoreDefault());
+      this._bindPopup(signal, input.form, () => this._restoreDefault());
     }
     _bindRange() {
       const calendar = this._calendar;
@@ -3268,11 +3238,7 @@
       calendar.addEventListener("pointerover", (event) => this._onGridPointerOver(event), { signal });
       calendar.addEventListener("pointerleave", () => this._onGridPointerLeave(), { signal });
       this._bindRevalidation(calendar, signal);
-      this._bindPopup(signal, (this._fields || []).map((field, index) => ({
-        input: field.input,
-        bound: index === 1 ? "end" : "start",
-        field
-      })), () => this._restoreRangeDefault());
+      this._bindPopup(signal, this._fields[0].input.form, () => this._restoreRangeDefault());
     }
     _activateRangeEndpoint(endpoint) {
       const calendar = this._calendar;
@@ -3759,19 +3725,6 @@
         }
       }
       this.validate();
-    }
-    _restoreRangeBound(which) {
-      if (!this._fields || !this._range || !which)
-        return;
-      const index = which === "end" ? 1 : 0;
-      const value = this._fields[index].restoreDefault();
-      this._setBound(which, value, { format: true });
-      if (this._calendar) {
-        const target = this._range.start || value || todayISO();
-        this._calendar.display = monthKey(target);
-        this._calendar.focusedDate = target;
-      }
-      this._recheckCommitted({ field: this._fields[index], which, index });
     }
     _restoreRangeDefault() {
       if (!this._fields)

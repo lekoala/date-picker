@@ -85,6 +85,20 @@ The contract — synchronous commits, events, supported usage, teardown and stat
 - An application-provided initial value is not a component-generated default (`DateFieldController.adoptDefault()`).
 - Disconnect is teardown to a working native field; reconnect is a new session built from the live DOM (§11.4).
 
+## DOM ownership
+
+Light DOM is a styling and interoperability choice, not a public mutation API (`docs/ARCHITECTURE.md` §11.3).
+
+- The component exclusively owns the DOM it generates.
+- Consumers use documented properties, attributes, methods and events to change component state.
+- Author-provided elements are read during enhancement. Only explicitly documented native mutations remain supported afterwards.
+- Structural changes require disconnecting and reconnecting the component.
+- Internal DOM may be styled through documented CSS hooks, but must not be modified programmatically.
+- Do not observe, reconcile or repair unsupported external DOM mutations.
+- Audits do not classify violations of this ownership contract as component defects.
+
+Progressive enhancement preserves native behavior where explicitly supported; it does not imply shared ownership of mutable state.
+
 ## Async state
 
 Loading source data is the only asynchronous work.

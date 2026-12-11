@@ -276,16 +276,26 @@ The browser's own events from typing (`input`, `change`, `blur`) are not compone
 
 ### 11.3 Supported usage
 
-Live:
+Light DOM is a styling and interoperability choice, not a public mutation API. The DOM inside a picker falls into three categories:
+
+| Category | What | Contract |
+|---|---|---|
+| public API | documented properties, attributes, methods and events of `<date-picker>`/`<date-calendar>` | read and written as documented, live |
+| author DOM | the date and time inputs, their labels, the initial HTML configuration | read at connect; afterwards only the native mutations listed below |
+| internal DOM | hidden fields, triggers, popup, format hint, calendar header and cells, generated attributes | styled through documented CSS hooks, never modified by the application |
+
+The component exclusively owns its internal DOM and keeps references to it for the whole session: it does not observe, check, repair or reconcile it. A property assigned before the element is defined is public API too (`upgradeProperties()`); a write into a child element is not.
+
+Author DOM, live:
 
 | Element | Policy |
 |---|---|
-| public API (`value`, `range`, `min`, `max`, `locale`, `source`, `dateState`, `renderDay`, `isDateDisabled`, `messages`, `controlClasses`, `monthFormat`, `openOnFocus`, `formatOnType`, `coordinateSpace`, `placement`) | live |
 | `disabled` / `readonly` on a date input, disabled ancestor `<fieldset>` | followed; editability is read at each commit with `matches(":disabled")` |
+| `required` and other native constraints | native |
 | form reset, `defaultValue` | followed; a reset restores the whole picker (both bounds in range mode) |
-| visible input text, including a direct write to `input.value` | a draft, read at the next commit |
+| visible input text | the user's draft, read at the next commit |
 
-Read once at connect; changing them requires disconnecting and reconnecting:
+Author DOM, read once at connect; changing it requires disconnecting and reconnecting:
 
 - single/range mode, the identity of the date inputs and of the time companions;
 - the date input's `name` and `form` attributes, copied to the hidden field;
@@ -293,11 +303,13 @@ Read once at connect; changing them requires disconnecting and reconnecting:
 
 Not supported — no guarantee, no guard:
 
+- writing `input.value` on an enhanced date input: the text belongs to the user, a value is assigned through `value`/`range`;
 - renaming the date input, clearing its name or changing its `form` while enhanced;
 - range bounds that belong to two different forms (detected at connect: the picker warns and leaves the inputs native);
 - writing `value`/`range` from a `dateactivate` listener;
 - setting custom validity on an enhanced date input: the component owns it while enhanced;
 - replacing, removing or reordering the child inputs;
+- any write into the internal DOM;
 - sequences that only exist through a disconnect in the middle of an operation: disconnect is teardown.
 
 Inside supported usage, a wrong submitted value, a stale commit event, a broken native form behavior or an accessibility loss remains a defect.

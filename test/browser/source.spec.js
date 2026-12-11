@@ -166,6 +166,7 @@ test("validate() on an emptied field clears the canonical value and hidden ISO",
   const valid = await page.evaluate(() => {
     const picker = document.getElementById("source-picker");
     picker.input.value = "";
+    picker.input.dispatchEvent(new Event("input", { bubbles: true }));
     return picker.validate();
   });
   expect(valid).toBe(true);
@@ -246,11 +247,13 @@ test("a detached element keeps author attributes and normalizes only on read", a
   expect(detached).toEqual({ valueAttribute: "bogus", minAttribute: "not-a-date", min: "" });
 });
 
-test("validate() falls back to authored input validity while disconnected", async ({ page }) => {
+test("validate() falls back to native input validity while disconnected", async ({ page }) => {
   const valid = await page.evaluate(() => {
     const picker = document.getElementById("source-picker");
-    picker.input.setCustomValidity("Unavailable");
+    const input = picker.input;
     picker.remove();
+    // Teardown hands the native field back: its validity is the app's again.
+    input.setCustomValidity("Unavailable");
     return picker.validate();
   });
   expect(valid).toBe(false);

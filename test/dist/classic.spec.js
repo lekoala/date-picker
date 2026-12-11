@@ -155,10 +155,12 @@ test("defaults update initial markup, open popups and range fields while preserv
   const invalid = await page.evaluate(async () => {
     const picker = document.getElementById("global-picker");
     picker.input.value = "invalid";
+    picker.input.dispatchEvent(new Event("input", { bubbles: true }));
     await picker.validate();
     const range = document.getElementById("global-range");
     const input = range.querySelector("[data-range-end]");
     input.value = "invalid";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     await range.validate();
     return [picker.input.validationMessage, input.validationMessage];
   });

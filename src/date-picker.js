@@ -201,7 +201,7 @@ export class DatePickerElement extends HTMLElement {
       this.getAttribute("value") || (isDate(input.value) ? input.value : adapter.parse(input.value));
     if (initial && isDate(initial)) this._setValue(initial, { emit: false, format: true });
     else if (!input.value) this._setValue("", { emit: false, format: false });
-    else this._field.setValidity(this.messages.invalidDate);
+    else this._field.setDraft(input.value);
 
     // Native form reset restores control defaultValues, then _restoreDefault()
     // recommits the canonical value from them. Only when enhancement itself
@@ -250,6 +250,12 @@ export class DatePickerElement extends HTMLElement {
       );
       return;
     }
+    // One picker submits to one form: a reset restores the whole pair, so the
+    // bounds cannot be split across forms (§11.3).
+    if (startInput.form !== endInput.form) {
+      console.warn("<date-picker range> bounds must belong to the same form; leaving them native");
+      return;
+    }
     this._connected = true;
     this._input = null;
     this._fields = [
@@ -288,8 +294,7 @@ export class DatePickerElement extends HTMLElement {
       [1, endText, initialEnd],
     ])) {
       if (!text.trim() || isDate(initial)) continue;
-      this._fields[index].input.value = text;
-      this._fields[index].setValidity(this.messages.invalidDate);
+      this._fields[index].setDraft(text);
     }
 
     if (this._fields[0].hidden) this._fields[0].hidden.defaultValue = this._range.start;
@@ -613,8 +618,6 @@ export class DatePickerElement extends HTMLElement {
   _syncInputState() {
     const input = this._input;
     if (!input) return;
-    // The hidden canonical field owns submission; dynamic name/form/disabled
-    // movement lives in the field controller.
     this._field?.syncInputState();
     const button = this._buttons[0]?.button;
     // Own state only: a disabled ancestor fieldset already disables the button
@@ -737,18 +740,14 @@ export class DatePickerElement extends HTMLElement {
   }
 
   /**
-   * Reset is owned per form, not per picker: each bound field entries its own
-   * form. When every bound shares the resetting form the pair restores
-   * atomically (`restoreAll`); when only one bound's form resets, only that
-   * bound restores. Pending user commits on affected fields are invalidated
-   * synchronously at capture time, before the native restore, so a commit
-   * settling between the reset event and its microtask cannot resurrect the
-   * pre-reset value. A cancelled reset restores nothing.
+   * A reset of the picker's form restores the whole picker (both bounds in
+   * range mode), once the browser has restored the native defaults. The form
+   * is the one read at connect (§11.3). A cancelled reset restores nothing.
    * @param {AbortSignal} signal
-   * @param {{input: HTMLInputElement | null | undefined, bound: "" | "start" | "end", field: DateFieldController | null | undefined}[]} entries
-   * @param {() => void} restoreAll
+   * @param {HTMLFormElement | null} form
+   * @param {() => void} restore
    */
-  _bindPopup(signal, entries, restoreAll) {
+  _bindPopup(signal, form, restore) {
     this.ownerDocument.addEventListener(
       "pointerdown",
       (event) => {
@@ -757,23 +756,18 @@ export class DatePickerElement extends HTMLElement {
       },
       { capture: true, signal },
     );
-    this.ownerDocument.addEventListener(
+    form?.addEventListener(
       "reset",
       (event) => {
-        if (!(event.target instanceof HTMLFormElement)) return;
-        const affected = entries.filter((entry) => entry.input && entry.input.form === event.target);
-        if (!affected.length) return;
         // Reset is cancelable and runs before native values have been restored.
         this.hide(false);
         queueMicrotask(
           guard(signal, () => {
-            if (event.defaultPrevented) return;
-            if (affected.length === entries.length) restoreAll();
-            else for (const entry of affected) this._restoreRangeBound(entry.bound);
+            if (!event.defaultPrevented) restore();
           }),
         );
       },
-      { capture: true, signal },
+      { signal },
     );
     this.addEventListener("keydown", (event) => this._onEscape(event), { signal });
   }
@@ -855,9 +849,7 @@ export class DatePickerElement extends HTMLElement {
       this._restoreFocus();
     };
     this._bindRevalidation(calendar, signal);
-    this._bindPopup(signal, [{ input: this._input, bound: "", field: this._field }], () =>
-      this._restoreDefault(),
-    );
+    this._bindPopup(signal, input.form, () => this._restoreDefault());
   }
 
   _bindRange() {
@@ -928,15 +920,7 @@ export class DatePickerElement extends HTMLElement {
     calendar.addEventListener("pointerover", (event) => this._onGridPointerOver(event), { signal });
     calendar.addEventListener("pointerleave", () => this._onGridPointerLeave(), { signal });
     this._bindRevalidation(calendar, signal);
-    this._bindPopup(
-      signal,
-      (this._fields || []).map((field, index) => ({
-        input: field.input,
-        bound: /** @type {"start" | "end"} */ (index === 1 ? "end" : "start"),
-        field,
-      })),
-      () => this._restoreRangeDefault(),
-    );
+    this._bindPopup(signal, this._fields[0].input.form, () => this._restoreRangeDefault());
   }
 
   /**
@@ -1569,22 +1553,6 @@ export class DatePickerElement extends HTMLElement {
       }
     }
     void this.validate();
-  }
-
-  /** Restore one bound from its own default (its form alone was reset). @param {"" | "start" | "end"} which */
-  _restoreRangeBound(which) {
-    if (!this._fields || !this._range || !which) return;
-    const index = which === "end" ? 1 : 0;
-    const value = this._fields[index].restoreDefault();
-    this._setBound(which, value, { format: true });
-    if (this._calendar) {
-      const target = this._range.start || value || todayISO();
-      this._calendar.display = monthKey(target);
-      this._calendar.focusedDate = target;
-    }
-    // Recheck only the restored bound: the other bound's draft stays a draft
-    // (its canonical pair was already recomputed by _setBound above).
-    this._recheckCommitted({ field: this._fields[index], which, index });
   }
 
   _restoreRangeDefault() {

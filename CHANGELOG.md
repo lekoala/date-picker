@@ -13,16 +13,20 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 - Typed commits are synchronous. With a `source`, a typed date whose month is not loaded yet is **pending**: it keeps its text, submits no ISO and reports the new `messages.checkingDate` key (all 17 dictionaries ship it), without `aria-invalid`. The commit requests the month; when the load ends, the field revalidates its *current* text. A failed load turns it invalid with `unavailableDate` and is not retried automatically: the next commit tries again.
 - A source load no longer commits a draft the user is still editing. Previously the post-load revalidation committed every visible text.
 - `min`/`max`, `dateState` and `isDateDisabled` refuse a typed date at once, without waiting for or requesting a source load.
-- Application values are trusted: an initial value, a value restored by reset or a programmatic `value`/`range` keeps its hidden ISO while its month loads, and also when the source then refuses it (the field reports `unavailableDate` and `aria-invalid`, which blocks native submission). Previously `validate()` re-committed untouched values and emptied the ISO of a refused one; it now commits only what the user edited, including a direct write to `input.value`.
+- Application values are trusted: an initial value, a value restored by reset or a programmatic `value`/`range` keeps its hidden ISO while its month loads, and also when the source then refuses it (the field reports `unavailableDate` and `aria-invalid`, which blocks native submission). Previously `validate()` re-committed untouched values and emptied the ISO of a refused one; it now commits only what the user edited.
 - `validate()` waits for every date still unknown, one month at a time (both bounds in range mode), then revalidates the current state. A field disabled meanwhile is skipped, and re-enabling it re-reads the current state.
+- The date input's `name` and `form` are read once at connect and moved to the hidden field; only `disabled` and `readonly` are observed afterwards. Renaming the input, clearing its name or changing its `form` while enhanced is unsupported: disconnect, change it, reconnect.
+- Range bounds must belong to the same form. A pair split across two forms is detected at connect: the picker warns and leaves both inputs native. A reset of that form restores the whole pair.
+- Writing `input.value` directly on an enhanced date input is unsupported: the visible text belongs to the user, and a value is assigned through `value`/`range`. An unparsable authored `value` is kept at connect as a draft that the next commit or `validate()` reads.
+- While enhanced, the picker exclusively owns custom validity and `aria-invalid` on its date inputs. Teardown clears both unconditionally, so an application message set on an enhanced input does not survive a disconnect.
 - The app-owned endpoint drag recipe (`docs/CALENDAR-INTEGRATION.md`) drops its gesture generation and post-`await` range check: with a synchronous `activateDate()`, nothing can change the range between the check and the write.
 
 ### Fixed
 
 - The previous/next month buttons no longer drop keyboard focus on `<body>` when they reach `min`/`max`: they use `aria-disabled` instead of native `disabled`, stay focusable and announced as unavailable, and ignore Enter, Space and clicks. `previousMonth()`/`nextMonth()` share the same rule, so a call at the bound no longer moves `focusedDate`.
-- Submission name authority: assigning an empty `name` to an enhanced visible input (`input.name = ""`) now removes the hidden field's name instead of leaving the old name submitting; teardown restores the current (possibly cleared) submission name and clears generated custom validity, `placeholder` and `inputmode`, returning the input to native fallback.
+- Teardown gives the date input back its connect-time `name` and clears the component's custom validity, `aria-invalid`, generated `placeholder` and `inputmode`, returning a working native field.
 - A typed commit never writes into a disabled or readonly field; `validate()` still applies on readonly fields but never on a disabled one.
-- Form reset in range mode now follows each bound's own form: when only one bound's form resets, only that bound restores its default; a cancelled reset restores nothing.
+- A cancelled form reset restores nothing in range mode.
 - Clicking an outside-month day on a standalone `<date-calendar>` now renders the navigated month coherently (heading, display, selection and the single roving tab stop agree), including when the activation is cancelled.
 - Arrow/Page keys at the canonical edges (`0001-01-01`, `9999-12-31`) are consumed without throwing, and a clamped `display` set by attribute is reflected back to the attribute.
 - The Intl date adapter now pads years below 1000 to four digits in the locale's digits, so every canonical year round-trips through `format`/`parse`; the parser still requires a four-digit year.
@@ -30,8 +34,7 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 - A resolved but malformed source payload (non-object, or a non-object `dates` member) fails closed like a failed load instead of authorizing dates; entries keyed by invalid dates are skipped during normalization.
 - `dates.daysInMonth` rejects out-of-range components with a `RangeError` instead of answering silently.
 - `<date-calendar>` paints the new selection before dispatching `datechange`/`change`, so a value assigned by a listener during those events is the final painted selection instead of being overpainted by the activation.
-- Teardown removes the component-owned `aria-invalid` marker even when the application already cleared the custom validity message itself; generated `placeholder`/`inputmode` ownership markers are dropped at disconnect so authored values set while detached survive a reconnect.
-- Resetting one range bound's form now validates only that bound: an uncommitted draft in the other bound stays a draft instead of being committed by the blanket `validate()`.
+- Generated `placeholder`/`inputmode` ownership markers are dropped at disconnect, so authored values set while detached survive a reconnect.
 
 ### Changed
 
