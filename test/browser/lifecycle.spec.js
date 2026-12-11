@@ -728,9 +728,10 @@ test("#26 a single pick notifies once the popup is closed; a listener's focus mo
   await page.click('#life-single .dp-day[data-date="2026-09-20"]');
   expect(await activeId(page)).toBe("outside");
   // The operation is final before anyone hears about it: closed, valued.
+  // The popup's change is announced first, then the value's.
   expect(await page.evaluate(() => window.__log)).toEqual([
-    ["valuechange", false],
     ["close", "2026-09-20"],
+    ["valuechange", false],
   ]);
 });
 
@@ -738,8 +739,10 @@ test("#27 a single pick listener can reopen the popup", async ({ page }) => {
   await page.evaluate(() => {
     const picker = document.getElementById("life-single");
     picker.calendar.display = "2026-09";
-    picker.addEventListener("valuechange", () => picker.show(), { once: true });
     picker.show();
+    window.__log = [];
+    for (const type of ["open", "close"]) picker.addEventListener(type, () => window.__log.push(type));
+    picker.addEventListener("valuechange", () => picker.show(), { once: true });
   });
   await page.click('#life-single .dp-day[data-date="2026-09-20"]');
   const state = await page.evaluate(async () => {
@@ -749,9 +752,12 @@ test("#27 a single pick listener can reopen the popup", async ({ page }) => {
       open: picker.open,
       value: picker.value,
       focusInPanel: Boolean(document.activeElement?.closest(".dp-picker-panel")),
+      log: window.__log,
     };
   });
-  expect(state).toEqual({ open: true, value: "2026-09-20", focusInPanel: true });
+  // The pick's `close` comes before the listener's `open`: the sequence ends
+  // in the state the picker is in.
+  expect(state).toEqual({ open: true, value: "2026-09-20", focusInPanel: true, log: ["close", "open"] });
 });
 
 test("#28 a range pick notifies with the popup in its final state", async ({ page }) => {
@@ -764,6 +770,7 @@ test("#28 a range pick notifies with the popup in its final state", async ({ pag
       window.__log.push([event.detail.start, event.detail.end, picker.open]);
       if (event.detail.end) document.getElementById("outside").focus();
     });
+    picker.addEventListener("close", () => window.__log.push("close"));
     picker.show({ endpoint: "start" });
     // An empty range opens on today's month.
     picker.calendar.display = "2026-09";
@@ -774,6 +781,7 @@ test("#28 a range pick notifies with the popup in its final state", async ({ pag
   expect(await activeId(page)).toBe("outside");
   expect(await page.evaluate(() => window.__log)).toEqual([
     ["2026-09-12", "", true],
+    "close",
     ["2026-09-12", "2026-09-18", false],
   ]);
 });

@@ -848,9 +848,11 @@ export class DatePickerElement extends HTMLElement {
     // too: it is the same activation path.
     calendar._activationHost = (date) => {
       if (!this._input || !isEditable(this._input)) return;
+      // Close first: `close` is queued before `valuechange`, so a listener
+      // that reopens the popup is never followed by a stale `close`.
       this._operate(() => {
-        this._setValue(date, { emit: true, format: true });
         this.hide(false);
+        this._setValue(date, { emit: true, format: true });
         this._restoreFocus();
       });
     };
@@ -914,12 +916,12 @@ export class DatePickerElement extends HTMLElement {
         );
         return;
       }
+      // Close first, as in single mode: `close` precedes `rangechange`.
+      const close = result.close || result.status === "complete";
       this._operate(() => {
+        if (close) this.hide(false);
         this._applyRangeTransition(result);
-        if (result.close || result.status === "complete") {
-          this.hide(false);
-          this._focusField(result.endpoint);
-        }
+        if (close) this._focusField(result.endpoint);
       });
     };
     // Preview seams. Hover and keyboard only supply a candidate date; the range

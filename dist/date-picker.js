@@ -3183,8 +3183,8 @@
         if (!this._input || !isEditable(this._input))
           return;
         this._operate(() => {
-          this._setValue(date, { emit: true, format: true });
           this.hide(false);
+          this._setValue(date, { emit: true, format: true });
           this._restoreFocus();
         });
       };
@@ -3235,12 +3235,13 @@
           }));
           return;
         }
+        const close = result.close || result.status === "complete";
         this._operate(() => {
-          this._applyRangeTransition(result);
-          if (result.close || result.status === "complete") {
+          if (close)
             this.hide(false);
+          this._applyRangeTransition(result);
+          if (close)
             this._focusField(result.endpoint);
-          }
         });
       };
       calendar.addEventListener("datefocus", (event) => this._onGridDateFocus(event), { signal });
