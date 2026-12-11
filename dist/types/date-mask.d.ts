@@ -24,27 +24,18 @@ export type DateMaskOptions = {
  * - it is pure (no DOM), so the caret math is testable without a browser.
  */
 export declare class DateMask {
+    #private;
     widths: (2 | 4)[];
     separator: string;
     total: number;
-    _toLocalDigit: (digit: string) => string;
-    _toAsciiText: (text: string) => string;
     /** @param {DateMaskOptions} options */
     constructor(options: DateMaskOptions);
-    /**
-     * One ASCII digit, or "" for any other code point.
-     * @param {string} char
-     * @returns {string}
-     */
-    _asciiDigit(char: string): string;
     /** @param {string} char */
     isDigit(char: string): boolean;
     /** @param {string} text */
     digits(text: string): string;
     /** @param {string} text @param {number} index */
     countDigits(text: string, index: number): number;
-    /** @param {string} chunk @returns {string} */
-    _localize(chunk: string): string;
     /**
      * Render the digit string with the locale separator. The separator is only
      * inserted between groups that actually have digits, so typing a separator
@@ -60,8 +51,6 @@ export declare class DateMask {
      * @param {number} digitCount
      */
     caretIndex(digits: string, digitCount: number): number;
-    /** @param {number} count */
-    _groupEnd(count: number): boolean;
     /**
      * Whether the draft is a shape this mask could have produced for its own
      * digits: digits and separators only, every separator sitting exactly at a

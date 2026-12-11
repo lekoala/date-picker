@@ -22,13 +22,16 @@ const BIDI = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/u;
  * - it is pure (no DOM), so the caret math is testable without a browser.
  */
 export class DateMask {
+  #toLocalDigit;
+  #toAsciiText;
+
   /** @param {DateMaskOptions} options */
   constructor(options) {
+    this.#toLocalDigit = options.toLocalDigit;
+    this.#toAsciiText = options.toAsciiText;
     this.widths = options.order.map((part) => (part === "year" ? 4 : 2));
     this.separator = options.separator;
     this.total = this.widths.reduce((sum, width) => sum + width, 0);
-    this._toLocalDigit = options.toLocalDigit;
-    this._toAsciiText = options.toAsciiText;
   }
 
   /**
@@ -36,22 +39,22 @@ export class DateMask {
    * @param {string} char
    * @returns {string}
    */
-  _asciiDigit(char) {
+  #asciiDigit(char) {
     if (ASCII_DIGIT.test(char)) return char;
-    const mapped = this._toAsciiText(char);
+    const mapped = this.#toAsciiText(char);
     return ASCII_DIGIT.test(mapped) ? mapped : "";
   }
 
   /** @param {string} char */
   isDigit(char) {
-    return this._asciiDigit(char) !== "";
+    return this.#asciiDigit(char) !== "";
   }
 
   /** @param {string} text */
   digits(text) {
     let out = "";
     for (const char of String(text || "")) {
-      const digit = this._asciiDigit(char);
+      const digit = this.#asciiDigit(char);
       if (digit) out += digit;
     }
     return out;
@@ -63,9 +66,9 @@ export class DateMask {
   }
 
   /** @param {string} chunk @returns {string} */
-  _localize(chunk) {
+  #localize(chunk) {
     let out = "";
-    for (const digit of chunk) out += this._toLocalDigit(digit);
+    for (const digit of chunk) out += this.#toLocalDigit(digit);
     return out;
   }
 
@@ -83,7 +86,7 @@ export class DateMask {
     for (let group = 0; group < this.widths.length; group++) {
       const width = this.widths[group];
       const chunk = list.slice(index, index + width).join("");
-      out += this._localize(chunk);
+      out += this.#localize(chunk);
       index += width;
       if (group < this.widths.length - 1 && chunk.length === width && index < list.length) {
         out += this.separator;
@@ -104,7 +107,7 @@ export class DateMask {
   }
 
   /** @param {number} count */
-  _groupEnd(count) {
+  #groupEnd(count) {
     let total = 0;
     for (const width of this.widths) {
       total += width;
@@ -137,7 +140,7 @@ export class DateMask {
     let count = 0;
     for (let index = 0; index < chars.length; index++) {
       if (chars[index] === "s") {
-        if (count === 0 || !this._groupEnd(count)) return false;
+        if (count === 0 || !this.#groupEnd(count)) return false;
         if (chars[index + 1] === "s") return false;
         continue;
       }
