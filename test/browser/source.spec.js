@@ -295,6 +295,40 @@ test("value assignments before connection and while detached are what connect ad
   });
 });
 
+test("a reconnect adopts a detached clear and notifies nothing", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const picker = document.createElement("date-picker");
+    picker.innerHTML = '<input name="when">';
+    picker.value = "2026-05-06";
+    document.body.append(picker);
+    let changes = 0;
+    picker.addEventListener("valuechange", () => {
+      changes += 1;
+    });
+    // Remove and reinsert: the same value is adopted, which is not a change.
+    picker.remove();
+    document.body.append(picker);
+    const sameValue = changes;
+    const read = () => [picker.value, picker.querySelector('input[type="hidden"]')?.value];
+    // A clear made while detached (property or attribute) survives the
+    // input text the native field still shows.
+    picker.remove();
+    picker.value = "";
+    document.body.append(picker);
+    const clearedByProperty = read();
+    picker.value = "2026-05-06";
+    picker.remove();
+    picker.setAttribute("value", "");
+    document.body.append(picker);
+    return { sameValue, clearedByProperty, clearedByAttribute: read() };
+  });
+  expect(state).toEqual({
+    sameValue: 0,
+    clearedByProperty: ["", ""],
+    clearedByAttribute: ["", ""],
+  });
+});
+
 test("validate() falls back to native input validity while disconnected", async ({ page }) => {
   const valid = await page.evaluate(() => {
     const picker = document.getElementById("source-picker");

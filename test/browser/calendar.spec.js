@@ -13,6 +13,41 @@ test("fixed weeks is presentation while the inline calendar keeps one roving tab
   await expect(page.locator("#inline")).toHaveAttribute("value", "2026-09-10");
 });
 
+test("a form reset keeps a standalone calendar's header on the displayed month", async ({ page }) => {
+  const header = await page.evaluate(() => {
+    const form = document.createElement("form");
+    const calendar = document.createElement("date-calendar");
+    calendar.setAttribute("display", "2026-09");
+    form.append(calendar);
+    document.body.append(form);
+    calendar.display = "2026-11";
+    form.reset();
+    return {
+      month: calendar.querySelector(".dp-month-select").value,
+      year: calendar.querySelector(".dp-year-input").value,
+      display: calendar.display,
+    };
+  });
+  // Reset restores the controls' native defaults, which follow the display.
+  expect(header).toEqual({ month: "11", year: "2026", display: "2026-11" });
+});
+
+test("a same-month value change repaints without calling renderDay again", async ({ page }) => {
+  const calls = await page.evaluate(() => {
+    const picker = document.getElementById("simple-picker");
+    let count = 0;
+    picker.renderDay = () => {
+      count += 1;
+      return null;
+    };
+    const rendered = count;
+    picker.value = "2026-09-20";
+    return { rendered: rendered > 0, afterValue: count - rendered };
+  });
+  // The resolved day states do not depend on the value.
+  expect(calls).toEqual({ rendered: true, afterValue: 0 });
+});
+
 test("first-day=7 aligns the grid exactly like first-day=0", async ({ page }) => {
   const layout = await page.evaluate(() => {
     const make = (attr) => {

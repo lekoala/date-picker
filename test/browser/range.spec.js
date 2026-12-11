@@ -201,6 +201,22 @@ test("picker.range assigns atomically with a single rangechange", async ({ page 
   });
 });
 
+test("validate() keeps the order error on the bound modified last", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("stay-picker").range = { start: "2026-09-10", end: "2026-09-15" };
+  });
+  await page.fill("#stay-start", "20/09/2026");
+  await page.locator("#stay-start").blur();
+  const read = () =>
+    page.evaluate(() => [
+      Boolean(document.getElementById("stay-start").validationMessage),
+      Boolean(document.getElementById("stay-end").validationMessage),
+    ]);
+  expect(await read()).toEqual([true, false]);
+  expect(await page.evaluate(() => document.getElementById("stay-picker").validate())).toBe(false);
+  expect(await read()).toEqual([true, false]);
+});
+
 test("a messages change re-projects validity without committing a draft", async ({ page }) => {
   await page.evaluate(() => {
     document.getElementById("stay-picker").range = { start: "2026-09-10", end: "2026-09-15" };

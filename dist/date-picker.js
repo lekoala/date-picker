@@ -1114,7 +1114,7 @@
       this._model.setValue(next);
       this._reflect("value", next);
       if (this._connected)
-        this.render();
+        this._paint();
     }
     get display() {
       return this._model.display;
@@ -1455,7 +1455,7 @@
       this._model.setValue(next);
       this._reflect("value", next);
       if (this._connected)
-        this.render();
+        this._paint();
     }
     _availability(date) {
       if (this.getDateState(date).disabled)
@@ -1672,17 +1672,23 @@
       dom.prev.setAttribute("aria-label", messages.previousMonth);
       dom.next.setAttribute("aria-label", messages.nextMonth);
       const names = monthNames(locale, this.monthFormat);
+      const month = display.slice(5, 7);
+      const yearText = String(year);
       for (const [index, option] of [...dom.month.options].entries()) {
         const key = `${String(year).padStart(4, "0")}-${option.value}`;
         if (option.textContent !== names[index])
           option.textContent = names[index];
         option.disabled = Boolean(minMonth && key < minMonth || maxMonth && key > maxMonth);
+        if (option.defaultSelected !== (option.value === month))
+          option.defaultSelected = option.value === month;
       }
-      dom.month.value = display.slice(5, 7);
+      dom.month.value = month;
       dom.year.min = String(this.min ? yearOf(this.min) : 1);
       dom.year.max = String(this.max ? yearOf(this.max) : 9999);
-      if (dom.year.value !== String(year))
-        dom.year.value = String(year);
+      if (dom.year.defaultValue !== yearText)
+        dom.year.defaultValue = yearText;
+      if (dom.year.value !== yearText)
+        dom.year.value = yearText;
       for (const [button, amount] of [
         [dom.prev, -1],
         [dom.next, 1]
@@ -2656,14 +2662,17 @@
     }
     _adoptInitialValue() {
       const field = this._fields[0];
-      const input = field.input;
-      const initial = this.getAttribute("value") || (isDate(input.value) ? input.value : field.parse(input.value));
-      if (initial && isDate(initial))
-        this._setValue(initial, { emit: false, format: true });
-      else if (!input.value)
-        this._setValue("", { emit: false, format: false });
+      const text = field.input.value;
+      const attribute = this.getAttribute("value");
+      const parsed = isDate(text) ? text : field.parse(text);
+      if (attribute !== null)
+        this._setValue(attribute, { format: true, notify: false });
+      else if (!text)
+        this._setValue("", { format: false, notify: false });
+      else if (parsed)
+        this._setValue(parsed, { format: true, notify: false });
       else
-        field.setDraft(input.value);
+        field.setDraft(text);
       if (field.hidden)
         field.hidden.defaultValue = field.canonical;
       field.adoptDefault();
@@ -3245,7 +3254,7 @@
     }
     _reflectValue(value) {
       this._reflecting = true;
-      if (value)
+      if (value || !this._session)
         this.setAttribute("value", value);
       else
         this.removeAttribute("value");
@@ -3266,7 +3275,7 @@
           this._calendar.focusedDate = next;
       }
       this._refreshButtonLabel();
-      if (previous !== next) {
+      if (previous !== next && options.notify !== false) {
         this._notify(this, new CustomEvent("valuechange", { detail: { value: next }, bubbles: true }));
         if (options.emit && field) {
           this._notify(field.input, new Event("input", { bubbles: true }));
@@ -3521,9 +3530,7 @@
           return nativeValidity();
       }
       this._revalidateCurrent();
-      if (this._rangeMode()) {
-        this._blameOrder("end");
-      } else {
+      if (!this._rangeMode()) {
         this._revalidateTimeOrder("start");
         this._revalidateTimeOrder("end");
       }

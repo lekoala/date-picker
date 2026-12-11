@@ -23,6 +23,9 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 
 ### Fixed
 
+- Connecting a single picker adopts its initial value without dispatching `valuechange`, as range mode adopts its pair without `rangechange`; removing and reinserting a picker no longer reports its unchanged value.
+- A value cleared while detached (`value = ""` or `value=""`) is adopted on reconnect, instead of the input text the native field still shows restoring the previous date. A detached picker writes a clear as `value=""`, and an explicitly empty `value` attribute takes precedence over the input text.
+- `validate()` no longer moves a range order error to the end bound: it stays on the bound modified last.
 - A generated `inputmode="numeric"` is removed when the locale changes to a format without an entry mask; an authored `inputmode` is never touched.
 - On a detached `<date-picker>`, `value` reads the `value` attribute, so an attribute written while detached is what `value` returns and what the next connection adopts. It previously returned the last property assignment until reconnection.
 - A `messages` change (instance or global defaults) re-translates the picker's validity messages without committing a draft the user is still typing. It previously ran `validate()`, which committed and announced the draft.
@@ -47,7 +50,7 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 
 ### Changed
 
-- `<date-calendar>` keeps its DOM: the live heading, the header controls and the grid table are built once, day cells are rebuilt only when the month changes, and value, focus, band and preview updates patch only the attributes that changed. Focus on the month select, year input and month buttons survives every render. The rendered anatomy stays internal (D3).
+- `<date-calendar>` keeps its DOM: the live heading, the header controls and the grid table are built once, day cells are rebuilt only when the grid's rows change (another month, week count or week-number column), and value, focus, band and preview updates patch only the attributes that changed, without calling `renderDay` again. Focus on the month select, year input and month buttons survives every render. The rendered anatomy stays internal (D3).
 - The internal range state machine is now pure functions (`projectRange`, `previewRange`, `displayableRange` in `date-range.js`) over the pair held by the two fields, and `DateRangeController` is removed. Neither was ever exported by the package entry.
 - Distribution hygiene: generated declarations no longer ship the orphaned `session.d.ts`, the unreachable `dateParts` export is removed, and the unused `temporal-polyfill` dev dependency is dropped (the demo calendar bundle carries its own).
 - The CSS minifier is now string-aware (quoted `content`/`url()` values survive verbatim), and the manifest/type generators fail loudly when their expected source shapes stop matching.

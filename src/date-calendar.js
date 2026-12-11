@@ -294,7 +294,8 @@ export class DateCalendarElement extends HTMLElement {
     }
     this._model.setValue(next);
     this._reflect("value", next);
-    if (this._connected) this.render();
+    // The month and the resolved day states do not depend on the value.
+    if (this._connected) this._paint();
   }
 
   /** @public */
@@ -718,7 +719,8 @@ export class DateCalendarElement extends HTMLElement {
     if (next === this._model.value) return;
     this._model.setValue(next);
     this._reflect("value", next);
-    if (this._connected) this.render();
+    // The month and the resolved day states do not depend on the value.
+    if (this._connected) this._paint();
   }
 
   /**
@@ -984,15 +986,22 @@ export class DateCalendarElement extends HTMLElement {
     dom.prev.setAttribute("aria-label", messages.previousMonth);
     dom.next.setAttribute("aria-label", messages.nextMonth);
     const names = monthNames(locale, this.monthFormat);
+    const month = display.slice(5, 7);
+    const yearText = String(year);
+    // The native defaults follow too, so a form reset restores the displayed
+    // month and year instead of the first option and an empty field.
     for (const [index, option] of [...dom.month.options].entries()) {
       const key = `${String(year).padStart(4, "0")}-${option.value}`;
       if (option.textContent !== names[index]) option.textContent = names[index];
       option.disabled = Boolean((minMonth && key < minMonth) || (maxMonth && key > maxMonth));
+      if (option.defaultSelected !== (option.value === month))
+        option.defaultSelected = option.value === month;
     }
-    dom.month.value = display.slice(5, 7);
+    dom.month.value = month;
     dom.year.min = String(this.min ? yearOf(this.min) : 1);
     dom.year.max = String(this.max ? yearOf(this.max) : 9999);
-    if (dom.year.value !== String(year)) dom.year.value = String(year);
+    if (dom.year.defaultValue !== yearText) dom.year.defaultValue = yearText;
+    if (dom.year.value !== yearText) dom.year.value = yearText;
     // aria-disabled, not native disabled: a button that reaches its bound
     // while focused keeps focus instead of dropping it on <body>.
     for (const [button, amount] of /** @type {const} */ ([

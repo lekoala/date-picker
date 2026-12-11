@@ -243,15 +243,20 @@ export class DatePickerElement extends HTMLElement {
     return [startInput, endInput];
   }
 
-  /** Single mode: the picker `value` attribute first, then the input text. */
+  /**
+   * Single mode: the picker `value` attribute first, even empty (a value
+   * assigned before connection or while detached), then the input text.
+   * Adopting is not a change: it notifies nothing.
+   */
   _adoptInitialValue() {
     const field = this._fields[0];
-    const input = field.input;
-    const initial =
-      this.getAttribute("value") || (isDate(input.value) ? input.value : field.parse(input.value));
-    if (initial && isDate(initial)) this._setValue(initial, { emit: false, format: true });
-    else if (!input.value) this._setValue("", { emit: false, format: false });
-    else field.setDraft(input.value);
+    const text = field.input.value;
+    const attribute = this.getAttribute("value");
+    const parsed = isDate(text) ? text : field.parse(text);
+    if (attribute !== null) this._setValue(attribute, { format: true, notify: false });
+    else if (!text) this._setValue("", { format: false, notify: false });
+    else if (parsed) this._setValue(parsed, { format: true, notify: false });
+    else field.setDraft(text);
 
     // Native form reset restores control defaultValues, then _restoreDefault()
     // recommits the canonical value from them. Only when enhancement itself
@@ -1014,15 +1019,19 @@ export class DatePickerElement extends HTMLElement {
     }
   }
 
-  /** @param {string} value */
+  /** While detached the attribute is the only holder of the value, so a
+   * clear is written as `value=""`, which the next connection adopts; an
+   * enhanced picker removes the attribute instead. @param {string} value */
   _reflectValue(value) {
     this._reflecting = true;
-    if (value) this.setAttribute("value", value);
+    if (value || !this._session) this.setAttribute("value", value);
     else this.removeAttribute("value");
     this._reflecting = false;
   }
 
-  /** @param {string} value @param {{emit?:boolean,format?:boolean,reflect?:boolean,moveDisplay?:boolean}} [options] */
+  /** `emit` adds the synthetic `input`/`change`; `notify: false` (adoption at
+   * connect) dispatches nothing at all.
+   * @param {string} value @param {{emit?:boolean,format?:boolean,reflect?:boolean,moveDisplay?:boolean,notify?:boolean}} [options] */
   _setValue(value, options = {}) {
     if (value && !isDate(value)) throw new TypeError(`Invalid date-picker value: ${value}`);
     const next = value || "";
@@ -1037,7 +1046,7 @@ export class DatePickerElement extends HTMLElement {
       if (next && options.moveDisplay !== false) this._calendar.focusedDate = next;
     }
     this._refreshButtonLabel();
-    if (previous !== next) {
+    if (previous !== next && options.notify !== false) {
       this._notify(this, new CustomEvent("valuechange", { detail: { value: next }, bubbles: true }));
       if (options.emit && field) {
         this._notify(field.input, new Event("input", { bubbles: true }));
@@ -1393,11 +1402,9 @@ export class DatePickerElement extends HTMLElement {
     }
     // Nothing decided before the wait is applied: re-read the current state.
     this._revalidateCurrent();
-    // An inversion ends reported on "end". A programmatic time change
-    // resyncs here too.
-    if (this._rangeMode()) {
-      this._blameOrder("end");
-    } else {
+    // A programmatic time change resyncs here. The date order needs nothing:
+    // its projection is always current, and blamed on the bound modified last.
+    if (!this._rangeMode()) {
       this._revalidateTimeOrder("start");
       this._revalidateTimeOrder("end");
     }

@@ -184,12 +184,18 @@ test("the generated numeric hint follows a locale change, an authored one stays"
     const masked = input.getAttribute("inputmode");
     picker.locale = "ko-KR";
     const unmasked = input.getAttribute("inputmode");
-    input.setAttribute("inputmode", "text");
-    picker.locale = "fr-BE";
-    picker.locale = "ko-KR";
-    return { masked, unmasked, authored: input.getAttribute("inputmode") };
+    // An authored hint is read at enhancement and survives every locale.
+    const authoredPicker = document.createElement("date-picker");
+    authoredPicker.setAttribute("locale", "fr-BE");
+    authoredPicker.innerHTML = '<input inputmode="text">';
+    document.body.append(authoredPicker);
+    const authoredInput = authoredPicker.querySelector("input");
+    const enhanced = authoredInput.getAttribute("inputmode");
+    authoredPicker.locale = "ko-KR";
+    authoredPicker.locale = "fr-BE";
+    return { masked, unmasked, authored: [enhanced, authoredInput.getAttribute("inputmode")] };
   });
-  expect(state).toEqual({ masked: "numeric", unmasked: null, authored: "text" });
+  expect(state).toEqual({ masked: "numeric", unmasked: null, authored: ["text", "text"] });
 });
 
 test("inserting a digit inside a complete date is refused by the field bound", async ({ page }) => {
