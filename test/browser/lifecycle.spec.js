@@ -695,3 +695,102 @@ test("#25 the picker owns aria-invalid from connect", async ({ page }) => {
   // A valid value: the authored marker is replaced by the picker's own state.
   expect(state).toEqual({ ariaInvalid: null, valid: true });
 });
+
+/** Install an input outside every picker, a target for listener focus moves. */
+const addOutside = (page) =>
+  page.evaluate(() => {
+    const outside = document.createElement("input");
+    outside.id = "outside";
+    document.body.append(outside);
+  });
+
+const activeId = (page) =>
+  page.evaluate(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return document.activeElement?.id || document.activeElement?.localName;
+  });
+
+test("#26 a single pick notifies once the popup is closed; a listener's focus move is kept", async ({
+  page,
+}) => {
+  await addOutside(page);
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.calendar.display = "2026-09";
+    window.__log = [];
+    picker.addEventListener("valuechange", () => {
+      window.__log.push(["valuechange", picker.open]);
+      document.getElementById("outside").focus();
+    });
+    picker.addEventListener("close", () => window.__log.push(["close", picker.value]));
+    picker.show();
+  });
+  await page.click('#life-single .dp-day[data-date="2026-09-20"]');
+  expect(await activeId(page)).toBe("outside");
+  // The operation is final before anyone hears about it: closed, valued.
+  expect(await page.evaluate(() => window.__log)).toEqual([
+    ["valuechange", false],
+    ["close", "2026-09-20"],
+  ]);
+});
+
+test("#27 a single pick listener can reopen the popup", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.calendar.display = "2026-09";
+    picker.addEventListener("valuechange", () => picker.show(), { once: true });
+    picker.show();
+  });
+  await page.click('#life-single .dp-day[data-date="2026-09-20"]');
+  const state = await page.evaluate(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const picker = document.getElementById("life-single");
+    return {
+      open: picker.open,
+      value: picker.value,
+      focusInPanel: Boolean(document.activeElement?.closest(".dp-picker-panel")),
+    };
+  });
+  expect(state).toEqual({ open: true, value: "2026-09-20", focusInPanel: true });
+});
+
+test("#28 a range pick notifies with the popup in its final state", async ({ page }) => {
+  await addOutside(page);
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    picker.range = { start: "", end: "" };
+    window.__log = [];
+    picker.addEventListener("rangechange", (event) => {
+      window.__log.push([event.detail.start, event.detail.end, picker.open]);
+      if (event.detail.end) document.getElementById("outside").focus();
+    });
+    picker.show({ endpoint: "start" });
+    // An empty range opens on today's month.
+    picker.calendar.display = "2026-09";
+  });
+  // The first pick keeps the popup open for the end; the second completes it.
+  await page.click('#life-range .dp-day[data-date="2026-09-12"]');
+  await page.click('#life-range .dp-day[data-date="2026-09-18"]');
+  expect(await activeId(page)).toBe("outside");
+  expect(await page.evaluate(() => window.__log)).toEqual([
+    ["2026-09-12", "", true],
+    ["2026-09-12", "2026-09-18", false],
+  ]);
+});
+
+test("#29 a typed range commit reports its order error before notifying", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    const end = document.getElementById("life-end");
+    picker.range = { start: "2026-09-10", end: "2026-09-15" };
+    let seen = null;
+    picker.addEventListener("rangechange", () => {
+      seen = { valid: end.checkValidity(), message: end.validationMessage };
+    });
+    end.value = "2026-09-05";
+    end.dispatchEvent(new Event("input", { bubbles: true }));
+    end.dispatchEvent(new Event("change", { bubbles: true }));
+    return { seen, expected: picker.messages.rangeOrderEnd };
+  });
+  expect(state.seen).toEqual({ valid: false, message: state.expected });
+});

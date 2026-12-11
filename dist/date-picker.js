@@ -2573,6 +2573,8 @@
       this._stopTracking = null;
       this._open = false;
       this._suppressFocusOpen = false;
+      this._notifications = null;
+      this._focusRequest = null;
       this._messages = null;
       this._controlClasses = null;
       this._stopDefaultMessages = null;
@@ -3180,9 +3182,11 @@
       calendar._activationHost = (date) => {
         if (!this._input || !isEditable(this._input))
           return;
-        this._setValue(date, { emit: true, format: true });
-        this.hide(false);
-        this._restoreFocus();
+        this._operate(() => {
+          this._setValue(date, { emit: true, format: true });
+          this.hide(false);
+          this._restoreFocus();
+        });
       };
       this._bindRevalidation(calendar, signal);
       this._bindPopup(signal, input.form, () => this._restoreDefault());
@@ -3231,11 +3235,13 @@
           }));
           return;
         }
-        this._applyRangeTransition(result);
-        if (result.close || result.status === "complete") {
-          this.hide(false);
-          this._focusField(result.endpoint);
-        }
+        this._operate(() => {
+          this._applyRangeTransition(result);
+          if (result.close || result.status === "complete") {
+            this.hide(false);
+            this._focusField(result.endpoint);
+          }
+        });
       };
       calendar.addEventListener("datefocus", (event) => this._onGridDateFocus(event), { signal });
       calendar.addEventListener("pointerover", (event) => this._onGridPointerOver(event), { signal });
@@ -3339,8 +3345,8 @@
         return;
       this._emitRangeChange();
       for (const field of moved) {
-        field.input.dispatchEvent(new Event("input", { bubbles: true }));
-        field.input.dispatchEvent(new Event("change", { bubbles: true }));
+        this._notify(field.input, new Event("input", { bubbles: true }));
+        this._notify(field.input, new Event("change", { bubbles: true }));
       }
     }
     _setPreview(date) {
@@ -3512,11 +3518,11 @@
       }
       this._refreshButtonLabel();
       if (previous !== this._value) {
-        this.dispatchEvent(new CustomEvent("valuechange", { detail: { value: this._value }, bubbles: true }));
+        this._notify(this, new CustomEvent("valuechange", { detail: { value: this._value }, bubbles: true }));
         if (options.emit && this._field) {
           const input = this._field.input;
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-          input.dispatchEvent(new Event("change", { bubbles: true }));
+          this._notify(input, new Event("input", { bubbles: true }));
+          this._notify(input, new Event("change", { bubbles: true }));
         }
       }
     }
@@ -3615,13 +3621,15 @@
       if (changed) {
         this._syncHighlight();
         this._refreshRangeButtonLabel();
-        this._emitRangeChange();
-        if (options.emit) {
-          field.input.dispatchEvent(new Event("input", { bubbles: true }));
-          field.input.dispatchEvent(new Event("change", { bubbles: true }));
-        }
       }
       this._revalidateRange(which);
+      if (changed) {
+        this._emitRangeChange();
+        if (options.emit) {
+          this._notify(field.input, new Event("input", { bubbles: true }));
+          this._notify(field.input, new Event("change", { bubbles: true }));
+        }
+      }
       return changed;
     }
     _setRange(start, end, options = {}) {
@@ -3643,7 +3651,7 @@
     _emitRangeChange() {
       if (!this._range)
         return;
-      this.dispatchEvent(new CustomEvent("rangechange", { detail: { ...this._range.range }, bubbles: true }));
+      this._notify(this, new CustomEvent("rangechange", { detail: { ...this._range.range }, bubbles: true }));
     }
     _displayRange() {
       return this._range ? this._range.displayableRange : { start: "", end: "" };
@@ -3703,6 +3711,27 @@
         setInputValidity(input, "");
       this._timeOrderOwned.clear();
     }
+    _operate(work) {
+      if (this._notifications) {
+        work();
+        return;
+      }
+      const queue = [];
+      this._notifications = queue;
+      try {
+        work();
+      } finally {
+        this._notifications = null;
+      }
+      for (const [target, event] of queue)
+        target.dispatchEvent(event);
+    }
+    _notify(target, event) {
+      if (this._notifications)
+        this._notifications.push([target, event]);
+      else
+        target.dispatchEvent(event);
+    }
     _defer(callback) {
       const session = this._session;
       if (!session)
@@ -3742,23 +3771,30 @@
     _focusField(which) {
       const index = which === "end" ? 1 : 0;
       const input = this._fields?.[index]?.input;
-      if (!input)
-        return;
-      this._suppressFocusOpen = true;
-      this._defer(() => {
-        input.focus();
-        this._suppressFocusOpen = false;
-      });
+      if (input)
+        this._deferFocus(input);
     }
     _restoreFocus() {
       const target = this._returnFocus;
       this._returnFocus = null;
       if (!(target instanceof HTMLElement) || !target.isConnected || target.matches(":disabled"))
         return;
+      this._deferFocus(target);
+    }
+    _deferFocus(target) {
+      const request = {};
+      this._focusRequest = request;
       this._suppressFocusOpen = true;
       this._defer(() => {
-        target.focus();
-        this._suppressFocusOpen = false;
+        const current = this._focusRequest === request;
+        if (current)
+          this._focusRequest = null;
+        const active = this.ownerDocument.activeElement;
+        const lost = !active || active === this.ownerDocument.body || Boolean(this._panel?.contains(active));
+        if (current && lost)
+          target.focus();
+        if (!this._focusRequest)
+          this._suppressFocusOpen = false;
       });
     }
     _resolveRangeEndpoint() {
@@ -3845,6 +3881,7 @@
       }
       panel.showPopover();
       this._open = true;
+      this._focusRequest = null;
       this._setExpanded(true);
       const coordinateSpace = this.coordinateSpace;
       const placement = this.placement;
@@ -3863,7 +3900,7 @@
         if (session)
           queueMicrotask(guard(session.signal, () => calendar.focusGrid()));
       }
-      this.dispatchEvent(new Event("open", { bubbles: true }));
+      this._notify(this, new Event("open", { bubbles: true }));
     }
     _setExpanded(expanded) {
       const value = expanded ? "true" : "false";
@@ -3893,7 +3930,7 @@
           this._restoreFocus();
         }
       }
-      this.dispatchEvent(new Event("close", { bubbles: true }));
+      this._notify(this, new Event("close", { bubbles: true }));
     }
     _restoreFocusEndpoint() {
       const active = this._range?.activeEndpoint || "";

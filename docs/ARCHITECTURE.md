@@ -272,7 +272,9 @@ The host learns about an accepted activation after `dateactivate` has finished d
 
 Writing `value`/`range` from a request listener is unsupported, and the component does not try to detect it: refuse a date with `preventDefault()`, or assign the value you want from a notification. One check remains after the dispatch, because it is cheap and a listener may legitimately close a dialog: if the calendar was disconnected, the activation stops there.
 
-A notification is dispatched once the state, the DOM, the hidden fields and the popup are final for that operation. The operation ends there: nothing from it is painted or applied afterwards, so a write made by a notification listener is the last word.
+A notification is dispatched once the state, the DOM, the hidden fields, the validity and the popup are final for that operation. The operation ends there: nothing from it is painted or applied afterwards, so a write made by a notification listener is the last word. In the picker, an operation that spans several steps (a grid pick that sets the value, closes the popup and returns focus) queues its notifications and dispatches them in order at the end (`_operate()`): a `valuechange` listener already sees the popup closed, and may reopen it.
+
+Focus is the one projection that cannot be final synchronously: it is moved in a timer, because Chromium drops a `focus()` made from a `keydown` handler. That deferred move yields to the notifications that ran before it: an opening cancels it, and a focus the application moved outside the popup (a listener advancing to the next field or a time companion) is kept. It only restores a focus still inside the closed popup or lost to `<body>`.
 
 The browser's own events from typing (`input`, `change`, `blur`) are not component events: the component reacts to them and does not order them.
 
