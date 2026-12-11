@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DateRangeController, normalizeRange, rangePosition } from "../../src/date-range.js";
+import { DateRangeController, linkDateRange, normalizeRange, rangePosition } from "../../src/date-range.js";
 
 test("complete ranges extend the corresponding editable bound", () => {
   const model = new DateRangeController();
@@ -104,6 +104,93 @@ test("previewRange stays silent without a selection in progress", () => {
   complete.end = "2026-09-15";
   complete.focus("end");
   expect(complete.previewRange("2026-09-20")).toBeNull();
+});
+
+test("setBound and setPair are the controller's write paths", () => {
+  const model = new DateRangeController();
+  expect(model.setBound("start", "2026-09-10")).toBe(true);
+  expect(model.setBound("start", "2026-09-10")).toBe(false);
+  expect(model.setBound("end", "2026-09-15")).toBe(true);
+  expect(model.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
+  // A typed pair may be temporarily inverted: setPair does not normalize it away.
+  expect(model.setPair({ start: "2026-09-20", end: "2026-09-15" })).toBe(true);
+  expect(model.range).toEqual({ start: "2026-09-20", end: "2026-09-15" });
+  expect(model.setPair({ start: "2026-09-20", end: "2026-09-15" })).toBe(false);
+  expect(() => model.setBound("start", "nope")).toThrow();
+  expect(() => model.setPair({ start: "2026-09-20", end: "nope" })).toThrow();
+});
+
+test("displayableRange hides inverted and start-less pairs without touching state", () => {
+  const model = new DateRangeController();
+  expect(model.displayableRange).toEqual({ start: "", end: "" });
+  model.setPair({ start: "2026-09-20", end: "2026-09-15" });
+  expect(model.displayableRange).toEqual({ start: "2026-09-20", end: "" });
+  expect(model.range).toEqual({ start: "2026-09-20", end: "2026-09-15" });
+  model.setPair({ start: "", end: "2026-09-15" });
+  expect(model.displayableRange).toEqual({ start: "", end: "" });
+  model.setPair({ start: "2026-09-10", end: "2026-09-15" });
+  expect(model.displayableRange).toEqual({ start: "2026-09-10", end: "2026-09-15" });
+});
+
+test("linkDateRange adopts author bounds changed after linking", () => {
+  class Stub extends EventTarget {
+    constructor() {
+      super();
+      this.value = "";
+      this.min = "";
+      this.max = "";
+      this.validated = 0;
+    }
+    async validate() {
+      this.validated++;
+    }
+    setValue(next) {
+      this.value = next;
+      this.dispatchEvent(new Event("valuechange"));
+    }
+  }
+  const start = new Stub();
+  const end = new Stub();
+  end.min = "2026-09-01";
+  const unlink = linkDateRange(start, end);
+  start.setValue("2026-09-12");
+  expect(end.min).toBe("2026-09-12");
+  // The author tightens the base bound after linking: it must survive the
+  // next sync instead of being overwritten by the captured base.
+  end.min = "2026-10-01";
+  start.setValue("2026-09-20");
+  expect(end.min).toBe("2026-10-01");
+  // Unlink must not clobber an author change made since the last sync either.
+  end.min = "2026-11-01";
+  unlink();
+  expect(end.min).toBe("2026-11-01");
+  expect(start.max).toBe("");
+});
+
+test("linkDateRange restores captured bases on unlink when untouched", () => {
+  class Stub extends EventTarget {
+    constructor() {
+      super();
+      this.value = "";
+      this.min = "";
+      this.max = "";
+    }
+    async validate() {}
+    setValue(next) {
+      this.value = next;
+      this.dispatchEvent(new Event("valuechange"));
+    }
+  }
+  const start = new Stub();
+  const end = new Stub();
+  start.max = "2026-12-31";
+  end.min = "2026-09-01";
+  const unlink = linkDateRange(start, end);
+  end.setValue("2026-10-15");
+  expect(start.max).toBe("2026-10-15");
+  unlink();
+  expect(start.max).toBe("2026-12-31");
+  expect(end.min).toBe("2026-09-01");
 });
 
 test("normalizeRange resets on null and empty values", () => {

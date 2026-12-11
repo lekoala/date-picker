@@ -49,6 +49,20 @@ test("normalizeDateStates accepts an array payload and skips items without date"
   expect(map.size).toBe(1);
 });
 
+test("normalizeDateStates skips entries keyed by invalid canonical dates", () => {
+  const fromMap = normalizeDateStates({ bogus: { disabled: true }, "2026-09-12": {}, "2026-13-40": {} });
+  expect([...fromMap.keys()]).toEqual(["2026-09-12"]);
+  const fromArray = normalizeDateStates([
+    { date: "not-a-date", disabled: true },
+    { date: "2026-09-12", disabled: true },
+    { date: 20260912 },
+  ]);
+  expect([...fromArray.keys()]).toEqual(["2026-09-12"]);
+  expect(normalizeDateStates("garbage").size).toBe(0);
+  expect(normalizeDateStates(null).size).toBe(0);
+  expect(normalizeDateStates(42).size).toBe(0);
+});
+
 test("normalizeDateStates defaults non-object states to empty", () => {
   const map = normalizeDateStates({ "2026-09-12": "busy" });
   expect(map.get("2026-09-12")).toEqual({});

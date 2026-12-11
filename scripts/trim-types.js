@@ -59,6 +59,15 @@ for (const path of [join(root, "date-calendar.d.ts"), join(root, "date-picker.d.
   if (/^\s+_[A-Za-z0-9]+/m.test(output)) {
     throw new Error(`${path} still exposes underscore-prefixed class members`);
   }
+  // The exact-string removals above must not silently become no-ops when the
+  // declaration emitter changes shape: a surviving internal reference (its
+  // .d.ts is deleted below) would ship a broken declaration.
+  for (const internal of ["./date-field.js", "./activation-intents.js"]) {
+    if (output.includes(`from "${internal}"`))
+      throw new Error(`${path} still imports internal declarations from ${internal}`);
+  }
+  if (/export type PickIntent/.test(output))
+    throw new Error(`${path} still exports the internal PickIntent type`);
   writeFileSync(path, output);
 }
 
@@ -69,6 +78,8 @@ for (const name of [
   "date-field.d.ts",
   "date-field.d.ts.map",
   "date-picker.d.ts.map",
+  "session.d.ts",
+  "session.d.ts.map",
   "time.d.ts",
   "time.d.ts.map",
   "upgrade-properties.d.ts",

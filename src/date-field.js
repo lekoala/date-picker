@@ -61,6 +61,10 @@ export class DateFieldController {
     this.canonical = "";
     this._dirty = false;
     this._commitId = 0;
+    /** Validity message this controller itself last set (teardown clears only its own). */
+    this._validityMessage = "";
+    /** Whether this controller's last validity write also set `aria-invalid`. */
+    this._ariaInvalidOwned = false;
     /** Lifetime token: torn down with the field, so no commit can start or resume. */
     this._session = createSession();
     this._originalName = input.getAttribute("name") || "";
@@ -147,14 +151,6 @@ export class DateFieldController {
     return this.adapter.placeholder;
   }
 
-  get isDisabled() {
-    return this.input.matches(":disabled");
-  }
-
-  get isReadOnly() {
-    return this.input.readOnly;
-  }
-
   /** Create the hidden canonical field for an authored `name` and observe the
    * input for dynamic name/form/disabled changes. */
   setupFormValue() {
@@ -168,19 +164,34 @@ export class DateFieldController {
     this.syncInputState();
   }
 
-  /** Sync the hidden field with the current dynamic attributes. */
+  /**
+   * Sync the hidden field with the current dynamic attributes.
+   *
+   * Submission-name authority: while enhanced, the visible input normally has
+   * no `name` at all (the controller moved it to the hidden field), so mere
+   * absence cannot be an application instruction. Only a present `name`
+   * attribute on the visible input is an explicit write: a non-empty value
+   * renames the submission field, and an empty value (`input.name = ""`)
+   * removes the submission name while keeping the canonical value. Writes
+   * the controller makes itself (removing the attribute after transfer)
+   * read back as absent and are no-ops here.
+   */
   syncInputState() {
     const input = this.input;
-    const name = input.getAttribute("name") || "";
-    if (name) {
-      if (!this.hidden) {
-        const hidden = document.createElement("input");
-        hidden.type = "hidden";
-        hidden.value = this.canonical;
-        input.insertAdjacentElement("afterend", hidden);
-        this.hidden = hidden;
+    const name = input.getAttribute("name");
+    if (name !== null) {
+      if (name) {
+        if (!this.hidden) {
+          const hidden = document.createElement("input");
+          hidden.type = "hidden";
+          hidden.value = this.canonical;
+          input.insertAdjacentElement("afterend", hidden);
+          this.hidden = hidden;
+        }
+        if (this.hidden) this.hidden.name = name;
+      } else if (this.hidden) {
+        this.hidden.removeAttribute("name");
       }
-      if (this.hidden) this.hidden.name = name;
       input.removeAttribute("name");
     }
     if (this.hidden) {
@@ -307,6 +318,8 @@ export class DateFieldController {
 
   /** @param {string} [message] @param {{announce?: boolean}} [options] */
   setValidity(message = "", options = {}) {
+    this._validityMessage = message || "";
+    this._ariaInvalidOwned = Boolean(message && options.announce);
     setInputValidity(this.input, message, options);
   }
 
@@ -316,7 +329,11 @@ export class DateFieldController {
    * caller applies the canonical value so reflection and events stay central.
    * `options` is forwarded to the `confirm` gate so a revalidation can ask it
    * not to move the calendar display (source reloads must not re-home it).
-   * @param {{moveDisplay?: boolean}} [options]
+   * `options.user` marks a typed (blur/change) commit: after the suspension
+   * the field must still be editable for the result to touch validity or the
+   * hidden field. Programmatic validation (`validate()`) and resets pass no
+   * `user` flag and keep their own rules, including on readonly fields.
+   * @param {{moveDisplay?: boolean, user?: boolean}} [options]
    * @returns {Promise<{status: "ok" | "clear" | "invalid" | "stale", value?: string, commitId: number}>}
    */
   async commit(options = {}) {
@@ -326,15 +343,17 @@ export class DateFieldController {
     // controller's only session: teardown aborts it for good.
     const session = this._session;
     if (session.signal.aborted) return { status: "stale", commitId };
+    // A disabled field is barred from validation natively: no commit origin
+    // (typed, forced validate(), dateloadend revalidation) may touch the
+    // hidden field or validity while it is disabled.
+    if (input.matches(":disabled")) return { status: "stale", commitId };
     const text = input.value.trim();
     if (!text) {
-      if (commitId !== this._commitId) return { status: "stale", commitId };
       this.setValidity("");
       return { status: "clear", value: "", commitId };
     }
     const parsed = this.adapter.parse(text);
     if (!parsed) {
-      if (commitId !== this._commitId) return { status: "stale", commitId };
       if (this.hidden) this.hidden.value = "";
       this.setValidity(this.messages.invalidDate, { announce: true });
       return { status: "invalid", commitId };
@@ -345,6 +364,15 @@ export class DateFieldController {
       // aborts it, so the pending result must not touch validity or the hidden
       // field any more.
       if (session.signal.aborted || commitId !== this._commitId) {
+        return { status: "stale", commitId };
+      }
+      // Authorization is read at apply time (§11.2, third question), before
+      // any effect — for every origin, not only user commits: a validation
+      // that settles after the field became disabled must not clear the
+      // hidden field or write validity that the coordinator would refuse
+      // only afterwards. User commits additionally require editability
+      // (readonly included); forced validation keeps applying on readonly.
+      if (input.matches(":disabled") || (options.user && !isEditable(input))) {
         return { status: "stale", commitId };
       }
       if (!result?.ok) {
@@ -397,11 +425,29 @@ export class DateFieldController {
     this._session.abort();
     this._attributeObserver?.disconnect();
     this._attributeObserver = null;
-    this.input.removeAttribute("aria-invalid");
+    // Native fallback: clear only the validity gate this controller set; an
+    // author-set custom validity (different message) survives teardown. The
+    // aria-invalid marker is component-owned independently: remove it even
+    // when the application already cleared the message itself.
+    if (this._validityMessage && this.input.validationMessage === this._validityMessage) {
+      this.setValidity("");
+    } else if (this._ariaInvalidOwned) {
+      this.input.removeAttribute("aria-invalid");
+    }
+    this._validityMessage = "";
+    this._ariaInvalidOwned = false;
     if (this._generatedMaxLength !== null) this.input.removeAttribute("maxlength");
     this._generatedMaxLength = null;
-    const hiddenName = this.hidden?.getAttribute("name") || this._originalName;
-    if (hiddenName) this.input.setAttribute("name", hiddenName);
+    // Restore the current submission name. When a hidden field exists it is
+    // the authority — including an intentionally cleared name, which must
+    // not resurrect the originally authored one.
+    if (this.hidden) {
+      const hiddenName = this.hidden.getAttribute("name");
+      if (hiddenName) this.input.setAttribute("name", hiddenName);
+      else this.input.removeAttribute("name");
+    } else if (this._originalName) {
+      this.input.setAttribute("name", this._originalName);
+    }
     this.hidden?.remove();
     this.hidden = null;
   }

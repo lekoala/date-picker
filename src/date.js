@@ -8,6 +8,10 @@ export function isLeapYear(year) {
 
 /** @param {number} year @param {number} month */
 export function daysInMonth(year, month) {
+  if (!Number.isInteger(year) || year < 1 || year > 9999)
+    throw new RangeError("year must be an integer in 1..9999");
+  if (!Number.isInteger(month) || month < 1 || month > 12)
+    throw new RangeError("month must be an integer in 1..12");
   if (month === 2) return isLeapYear(year) ? 29 : 28;
   return [4, 6, 9, 11].includes(month) ? 30 : 31;
 }
@@ -125,6 +129,23 @@ export function shiftMonth(month, amount) {
   return monthKey(addMonths(start, amount));
 }
 
+/**
+ * Step a `YYYY-MM` key by ±1, or `null` when the step leaves the canonical
+ * 0001-01..9999-12 window. Pure arithmetic, so an out-of-range intermediate
+ * date is never constructed and the calendar edges cannot throw.
+ * @param {string} month
+ * @param {number} amount
+ * @returns {string | null}
+ */
+export function stepMonthKey(month, amount) {
+  const [year, index] = month.split("-").map(Number);
+  const absolute = year * 12 + (index - 1) + amount;
+  const stepYear = Math.floor(absolute / 12);
+  const stepMonth = (((absolute % 12) + 12) % 12) + 1;
+  if (stepYear < 1 || stepYear > 9999) return null;
+  return `${String(stepYear).padStart(4, "0")}-${String(stepMonth).padStart(2, "0")}`;
+}
+
 /** @param {string} value */
 export function startOfMonth(value) {
   return `${monthKey(value)}-01`;
@@ -174,6 +195,7 @@ export function endOfWeek(value, firstDay = 1) {
  * @param {{firstDay?: number, fixedWeeks?: boolean}} [options]
  */
 export function getMonthWeeks(value, options = {}) {
+  options = options ?? {};
   const firstDay = options.firstDay ?? 1;
   const start = startOfWeek(startOfMonth(value), firstDay);
   const end = endOfWeek(endOfMonth(value), firstDay);

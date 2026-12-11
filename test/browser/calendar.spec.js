@@ -1079,3 +1079,225 @@ test("clicking a day moves the single roving tab stop before arrow navigation", 
   await expect(page.locator('#inline .dp-day[data-date="2026-09-18"]')).toBeFocused();
   await expect(page.locator('#inline .dp-day[tabindex="0"]')).toHaveCount(1);
 });
+
+test("clicking an outside-month day keeps display, heading, selection and roving tab coherent", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.locale = "en-US";
+    calendar.display = "2026-09";
+    document.body.append(calendar);
+    const cell = calendar.querySelector('.dp-day[data-date="2026-08-31"]');
+    cell?.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const state = {
+      display: calendar.display,
+      displayAttr: calendar.getAttribute("display"),
+      heading: calendar.querySelector(".dp-calendar-heading")?.textContent?.trim(),
+      value: calendar.value,
+      focused: calendar.focusedDate,
+      roving: calendar.querySelector('.dp-day[tabindex="0"]')?.getAttribute("data-date"),
+      selected: calendar.querySelector(".dp-day[data-selected]")?.getAttribute("data-date"),
+      firstCell: calendar.querySelector(".dp-day")?.getAttribute("data-date"),
+    };
+    calendar.remove();
+    return state;
+  });
+  expect(result.display).toBe("2026-08");
+  expect(result.displayAttr).toBe("2026-08");
+  expect(result.heading).toContain("August 2026");
+  expect(result.firstCell).not.toBe("2026-08-31");
+  expect(result.value).toBe("2026-08-31");
+  expect(result.focused).toBe("2026-08-31");
+  expect(result.roving).toBe("2026-08-31");
+  expect(result.selected).toBe("2026-08-31");
+});
+
+test("cancelling dateactivate after an outside-month click still renders the navigation", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.locale = "en-US";
+    calendar.display = "2026-09";
+    calendar.value = "2026-09-10";
+    calendar.addEventListener("dateactivate", (event) => event.preventDefault());
+    document.body.append(calendar);
+    calendar.querySelector('.dp-day[data-date="2026-08-31"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const state = {
+      display: calendar.display,
+      heading: calendar.querySelector(".dp-calendar-heading")?.textContent?.trim(),
+      value: calendar.value,
+      roving: calendar.querySelector('.dp-day[tabindex="0"]')?.getAttribute("data-date"),
+    };
+    calendar.remove();
+    return state;
+  });
+  expect(result.display).toBe("2026-08");
+  expect(result.heading).toContain("August 2026");
+  expect(result.value).toBe("2026-09-10");
+  expect(result.roving).toBe("2026-08-31");
+});
+
+test("a pending activation never overwrites a newer programmatic value", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.display = "2026-09";
+    let release = () => {};
+    let gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    calendar.source = (_range, { signal }) =>
+      new Promise((resolve, reject) => {
+        gate.then(resolve);
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+          once: true,
+        });
+      });
+    document.body.append(calendar);
+    const changes = [];
+    calendar.addEventListener("datechange", (event) => changes.push(event.detail.value));
+
+    const first = calendar.activateDate("2026-09-12");
+    calendar.value = "2026-09-20";
+    release();
+    const firstResult = await first;
+    const afterFirst = { result: firstResult, value: calendar.value, changes: [...changes] };
+
+    // Reassigning the same value is still a newer programmatic intention.
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    // A fresh month range is needed so ensureDate actually waits again.
+    const second = calendar.activateDate("2026-10-12");
+    calendar.value = "2026-09-20";
+    release();
+    const secondResult = await second;
+    const afterSecond = { result: secondResult, value: calendar.value, changes: [...changes] };
+
+    // A listener that assigns value during dateactivate supersedes the commit.
+    calendar.source = async () => ({ dates: {} });
+    calendar.addEventListener(
+      "dateactivate",
+      () => {
+        calendar.value = "2026-09-21";
+      },
+      { once: true },
+    );
+    const thirdResult = await calendar.activateDate("2026-09-12");
+    const afterThird = { result: thirdResult, value: calendar.value, changes: [...changes] };
+    calendar.remove();
+    return { afterFirst, afterSecond, afterThird };
+  });
+  expect(result.afterFirst).toEqual({ result: false, value: "2026-09-20", changes: [] });
+  expect(result.afterSecond.result).toBe(false);
+  expect(result.afterSecond.value).toBe("2026-09-20");
+  expect(result.afterThird).toEqual({ result: false, value: "2026-09-21", changes: [] });
+});
+
+test("arrow keys at the canonical edges are consumed without throwing", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const result = await page.evaluate(() => {
+    const probe = (display, focused, key, firstDay) => {
+      const calendar = document.createElement("date-calendar");
+      calendar.firstDay = firstDay;
+      calendar.display = display;
+      document.body.append(calendar);
+      calendar.focusedDate = focused;
+      const cell = calendar.querySelector(`.dp-day[data-date="${calendar.focusedDate}"]`);
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      cell?.dispatchEvent(event);
+      const state = { prevented: event.defaultPrevented, focused: calendar.focusedDate };
+      calendar.remove();
+      return state;
+    };
+    return {
+      left: probe("0001-01", "0001-01-01", "ArrowLeft", 1),
+      right: probe("9999-12", "9999-12-31", "ArrowRight", 6),
+      pageDown: probe("9999-12", "9999-12-31", "PageDown", 6),
+    };
+  });
+  expect(errors).toEqual([]);
+  expect(result.left.prevented).toBe(true);
+  expect(result.left.focused).toBe("0001-01-01");
+  expect(result.right.prevented).toBe(true);
+  expect(result.right.focused).toBe("9999-12-31");
+  expect(result.pageDown.prevented).toBe(true);
+});
+
+test("a clamped display set by attribute is reflected back to the attribute", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const calendar = document.createElement("date-calendar");
+    calendar.firstDay = 0;
+    document.body.append(calendar);
+    calendar.setAttribute("display", "0001-01");
+    const state = { property: calendar.display, attribute: calendar.getAttribute("display") };
+    calendar.remove();
+    return state;
+  });
+  expect(result.property).toBe("0001-02");
+  expect(result.attribute).toBe("0001-02");
+});
+
+test("a resolved garbage source payload fails closed like a failed load", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.display = "2026-09";
+    let errors = 0;
+    calendar.addEventListener("dateloaderror", () => errors++);
+    calendar.source = async () => "backend error page";
+    document.body.append(calendar);
+    const confirmed = await calendar.ensureDate("2026-09-12");
+    const state = { confirmed, errors };
+    calendar.remove();
+    return state;
+  });
+  expect(result.confirmed).toBe(false);
+  expect(result.errors).toBeGreaterThan(0);
+});
+
+test("a value assigned by a datechange listener is the final painted selection", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.display = "2026-09";
+    calendar.value = "2026-09-10";
+    document.body.append(calendar);
+    let paintedDuringEvent = null;
+    calendar.addEventListener(
+      "datechange",
+      () => {
+        // Projection-before-notification: the activated day is already painted.
+        paintedDuringEvent = calendar.querySelector(".dp-day[data-selected]")?.getAttribute("data-date");
+        calendar.value = "2026-09-20";
+      },
+      { once: true },
+    );
+    const accepted = await calendar.activateDate("2026-09-12");
+    const state = {
+      accepted,
+      paintedDuringEvent,
+      value: calendar.value,
+      selected: calendar.querySelector(".dp-day[data-selected]")?.getAttribute("data-date"),
+      ariaSelected: calendar.querySelector('.dp-day[aria-selected="true"]')?.getAttribute("data-date"),
+    };
+    calendar.remove();
+    return state;
+  });
+  expect(result.accepted).toBe(true);
+  expect(result.paintedDuringEvent).toBe("2026-09-12");
+  expect(result.value).toBe("2026-09-20");
+  expect(result.selected).toBe("2026-09-20");
+  expect(result.ariaSelected).toBe("2026-09-20");
+});
+
+test("ensureDate on a disconnected calendar fails closed instead of loading untied", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.source = async () => ({ dates: {} });
+    return await calendar.ensureDate("2026-09-12");
+  });
+  expect(result).toBe(false);
+});

@@ -269,6 +269,90 @@ test.describe("form lifecycle and ownership", () => {
     await expect(page.locator("#demo-out")).toHaveText("renamed=2026-09-06");
   });
 
+  test('clearing the visible name with name="" removes the submission name', async ({ page }) => {
+    await page.evaluate(async () => {
+      document.getElementById("reset-date").name = "";
+      // The attribute observer delivers asynchronously.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    const state = await page.evaluate(() => {
+      const input = document.getElementById("reset-date");
+      const hidden = document.querySelector('#reset-picker input[type="hidden"]');
+      return {
+        visibleName: input.getAttribute("name"),
+        hiddenName: hidden?.getAttribute("name"),
+        hiddenValue: hidden?.value,
+        submitted: new FormData(document.getElementById("demo-form")).get("date"),
+      };
+    });
+    // The canonical value is kept; only its submission name is gone.
+    expect(state.visibleName).toBeNull();
+    expect(state.hiddenName).toBeNull();
+    expect(state.hiddenValue).toBe("2026-09-06");
+    expect(state.submitted).toBeNull();
+    await page.click("#submit-btn");
+    await expect(page.locator("#demo-out")).toHaveText("");
+    // Renaming again reattaches the same canonical value under the new name.
+    await page.evaluate(async () => {
+      document.getElementById("reset-date").name = "restored";
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await page.click("#submit-btn");
+    await expect(page.locator("#demo-out")).toHaveText("restored=2026-09-06");
+  });
+
+  test("teardown restores the current submission name, never a cleared one", async ({ page }) => {
+    const state = await page.evaluate(async () => {
+      const picker = document.getElementById("reset-picker");
+      const input = document.getElementById("reset-date");
+      input.name = "";
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      picker.remove();
+      return { name: input.getAttribute("name"), value: input.value };
+    });
+    expect(state.name).toBeNull();
+  });
+
+  test("generated placeholder/inputmode markers do not outlive a disconnect", async ({ page }) => {
+    const state = await page.evaluate(() => {
+      const picker = document.createElement("date-picker");
+      picker.locale = "en-CA";
+      const input = document.createElement("input");
+      picker.append(input);
+      document.body.append(picker);
+      const generated = {
+        placeholder: input.getAttribute("placeholder"),
+        inputmode: input.getAttribute("inputmode"),
+      };
+      picker.remove();
+      const afterFirst = {
+        placeholder: input.getAttribute("placeholder"),
+        inputmode: input.getAttribute("inputmode"),
+      };
+      input.placeholder = "Authored hint";
+      input.setAttribute("inputmode", "text");
+      document.body.append(picker);
+      const afterReconnect = {
+        placeholder: input.getAttribute("placeholder"),
+        inputmode: input.getAttribute("inputmode"),
+      };
+      picker.remove();
+      return {
+        generated,
+        afterFirst,
+        afterReconnect,
+        afterSecond: {
+          placeholder: input.getAttribute("placeholder"),
+          inputmode: input.getAttribute("inputmode"),
+        },
+      };
+    });
+    expect(state.generated.placeholder).not.toBeNull();
+    expect(state.afterFirst).toEqual({ placeholder: null, inputmode: null });
+    expect(state.afterReconnect).toEqual({ placeholder: "Authored hint", inputmode: "text" });
+    expect(state.afterSecond).toEqual({ placeholder: "Authored hint", inputmode: "text" });
+  });
+
   test("calendar selection keeps the submitted value visible during input/change", async ({ page }) => {
     const seen = await page.evaluate(async () => {
       const input = /** @type {HTMLInputElement} */ (document.getElementById("reset-date"));
