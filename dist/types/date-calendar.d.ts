@@ -158,13 +158,16 @@ export declare class DateCalendarElement extends HTMLElement {
     focusGrid(): void;
     /**
      * Run one explicit activation: availability check, then the cancelable
-     * `dateactivate` seam, then selection. Click, keyboard and any other input
-     * device share this single path, so an application that cancels
+     * `dateactivate` request, then selection. Click, keyboard and any other
+     * input device share this single path, so an application that cancels
      * `dateactivate` cannot be bypassed by a new interaction.
+     *
+     * Synchronous (§11.1): a date whose month is not loaded yet is not
+     * activated and emits nothing; `await ensureDate(date)` first.
      * @public
-     * @param {string} date @returns {Promise<boolean>}
+     * @param {string} date @returns {boolean}
      */
-    activateDate(date: string): Promise<boolean>;
+    activateDate(date: string): boolean;
     /** @public @param {boolean} [load] */
     render(load?: boolean): void;
 }

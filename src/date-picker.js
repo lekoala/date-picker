@@ -1,5 +1,4 @@
 import { autoUpdate, reposition } from "@lekoala/floating";
-import { activationIntents } from "./activation-intents.js";
 import {
   getDefaultControlClasses,
   normalizeControlClasses,
@@ -73,10 +72,6 @@ export class DatePickerElement extends HTMLElement {
     this._timeOrderOwned = new Set();
     /** @type {"" | "start" | "end"} */
     this._lastFocusEndpoint = "";
-    /** Activation generation. A grid intent records it at interaction time
-     * and travels with its own activation (see `activationIntents`), so a late
-     * response is checked against the generation, never looked up by date. */
-    this._activationId = 0;
     /** Candidate date currently projected onto the calendar band, if any. */
     this._previewDate = "";
     /** Memo key of the last applied preview projection (candidate + range state + editability). */
@@ -318,6 +313,7 @@ export class DatePickerElement extends HTMLElement {
     this._returnFocus = null;
     this._panel?.remove();
     this._formatHint?.remove();
+    if (this._calendar) this._calendar._activationHost = null;
     this._panel = null;
     this._calendar = null;
     this._formatHint = null;
@@ -370,7 +366,6 @@ export class DatePickerElement extends HTMLElement {
     if (name === "value") {
       if (this._rangeMode()) return;
       if (!newValue || isDate(newValue)) {
-        this._supersedeActivations();
         this._setValue(newValue || "", { emit: false, format: true, reflect: false });
       }
       return;
@@ -405,7 +400,6 @@ export class DatePickerElement extends HTMLElement {
       throw new TypeError("value is not available in range mode; use range");
     }
     if (value && !isDate(value)) throw new TypeError(`Invalid date-picker value: ${value}`);
-    this._supersedeActivations();
     this._setValue(value || "", { emit: false, format: true });
   }
 
@@ -417,7 +411,6 @@ export class DatePickerElement extends HTMLElement {
   set range(value) {
     if (!this._rangeMode()) throw new TypeError("range is only available on <date-picker range>");
     const { start, end } = normalizeRange(value);
-    this._supersedeActivations();
     this._setRange(start, end);
   }
 
@@ -845,43 +838,17 @@ export class DatePickerElement extends HTMLElement {
       { signal },
     );
     button.addEventListener("keydown", (event) => this._onTriggerKeyDown("", event), { signal });
-    calendar.addEventListener("click", (event) => this._captureGridIntent(event), { capture: true, signal });
-    calendar.addEventListener("keydown", (event) => this._captureGridIntent(event), {
-      capture: true,
-      signal,
-    });
-    calendar.addEventListener(
-      "dateactivate",
-      (event) => {
-        const custom = /** @type {CustomEvent} */ (event);
-        const date = custom.detail?.date;
-        if (!isDate(date)) return;
-        const intent = activationIntents.get(custom);
-        // Programmatic activations carry no host generation: capture the
-        // current epoch so a picker.value assignment by a later listener in
-        // this same dispatch still supersedes the deferred commit.
-        const epoch = this._activationId;
-        // The app listener on <date-picker> runs after this during bubbling;
-        // defer the commit so preventDefault() is actually respected.
-        queueMicrotask(() => {
-          if (signal.aborted || custom.defaultPrevented) return;
-          // The calendar rejected this activation (a listener assigned a
-          // newer value during dispatch): propagate the rejection.
-          if (intent?.rejected) return;
-          // A grid pick that resolves after the popup closed, after a newer pick
-          // or after a programmatic value must not overwrite it. A programmatic
-          // calendar.activateDate() carries no host intent and still commits,
-          // unless the picker epoch moved in the meantime.
-          if (intent?.host ? intent.id !== this._activationId : epoch !== this._activationId) return;
-          if (!this._input || !isEditable(this._input)) return;
-          this._field?.dirty();
-          this._setValue(date, { emit: true, format: true });
-          this.hide(false);
-          this._restoreFocus();
-        });
-      },
-      { signal },
-    );
+    // Called by the calendar once an accepted dateactivate has finished
+    // dispatching, so a preventDefault() from any listener, ancestors
+    // included, is already known (§11.2). Programmatic activateDate() commits
+    // too: it is the same activation path.
+    calendar._activationHost = (date) => {
+      if (!this._input || !isEditable(this._input)) return;
+      this._field?.dirty();
+      this._setValue(date, { emit: true, format: true });
+      this.hide(false);
+      this._restoreFocus();
+    };
     // Re-check availability after a source load. validate() commits with
     // moveDisplay:false, so the visible month stays where the user navigated.
     calendar.addEventListener("dateloadend", () => void this.validate(), { signal });
@@ -928,57 +895,30 @@ export class DatePickerElement extends HTMLElement {
         signal,
       });
     }
-    // Record grid-activation intent synchronously (click or Enter/Space). The
-    // picker only commits a dateactivate whose generation still matches, so a
-    // response that resolves after the active endpoint changed (or after a
-    // newer activation) is dropped without touching either bound.
-    calendar.addEventListener(
-      "click",
-      (event) => {
-        this._captureGridIntent(event);
-      },
-      { capture: true, signal },
-    );
-    calendar.addEventListener("keydown", (event) => this._captureGridIntent(event), {
-      capture: true,
-      signal,
-    });
-    calendar.addEventListener(
-      "dateactivate",
-      (event) => {
-        const custom = /** @type {CustomEvent} */ (event);
-        const date = custom.detail?.date;
-        if (!isDate(date)) return;
-        queueMicrotask(() => {
-          if (signal.aborted || custom.defaultPrevented || !this._range) return;
-          const intent = activationIntents.get(custom);
-          // A response is dropped when the active endpoint changed, the popup
-          // closed, a newer activation superseded this one, or the calendar
-          // rejected it (a listener assigned a newer value during dispatch).
-          // Range commits require a host intent: programmatic activations
-          // never drive the shared surface.
-          if (!intent?.host || intent.rejected || intent.id !== this._activationId) return;
-          const editable = (/** @type {"start" | "end"} */ bound) => this._boundEditable(bound);
-          // Click and keyboard share this one machine.
-          const result = this._range.activate(date, editable);
-          if (result.status === "refused") {
-            this._calendar?.dispatchEvent(
-              new CustomEvent("dateinvalid", {
-                detail: { date, state: this._calendar.getDateState(date) },
-                bubbles: true,
-              }),
-            );
-            return;
-          }
-          this._applyRangeTransition(result);
-          if (result.close || result.status === "complete") {
-            this.hide(false);
-            this._focusField(result.endpoint);
-          }
-        });
-      },
-      { signal },
-    );
+    // Called by the calendar once an accepted dateactivate has finished
+    // dispatching (§11.2). Only a grid interaction drives the shared surface:
+    // a programmatic activateDate() checks availability and the veto, and the
+    // application then writes `range` itself (DECISIONS D9).
+    calendar._activationHost = (date, origin) => {
+      if (origin !== "user" || !this._range) return;
+      const editable = (/** @type {"start" | "end"} */ bound) => this._boundEditable(bound);
+      // Click and keyboard share this one machine.
+      const result = this._range.activate(date, editable);
+      if (result.status === "refused") {
+        calendar.dispatchEvent(
+          new CustomEvent("dateinvalid", {
+            detail: { date, state: calendar.getDateState(date) },
+            bubbles: true,
+          }),
+        );
+        return;
+      }
+      this._applyRangeTransition(result);
+      if (result.close || result.status === "complete") {
+        this.hide(false);
+        this._focusField(result.endpoint);
+      }
+    };
     // Preview seams. Hover and keyboard only supply a candidate date; the range
     // machine decides what that candidate would produce.
     calendar.addEventListener("datefocus", (event) => this._onGridDateFocus(event), { signal });
@@ -999,15 +939,13 @@ export class DatePickerElement extends HTMLElement {
   }
 
   /**
-   * Point the shared calendar at one range bound and invalidate any pending
-   * activation, so a late response can never commit on the wrong bound.
+   * Point the shared calendar at one range bound.
    * @param {"start" | "end"} endpoint
    */
   _activateRangeEndpoint(endpoint) {
     const calendar = this._calendar;
     if (!this._range || !calendar) return;
     this._range.focus(endpoint);
-    this._activationId++;
     this._lastFocusEndpoint = endpoint;
     const target = this._boundCanonical(endpoint) || todayISO();
     calendar.display = monthKey(target);
@@ -1087,54 +1025,12 @@ export class DatePickerElement extends HTMLElement {
   /** @param {"" | "start" | "end"} endpoint @param {FocusEvent} event */
   _onFieldFocus(endpoint, event) {
     if (!this._rangeMode() || !endpoint) return;
-    const switched = endpoint !== this._range?.activeEndpoint;
     this._lastFocusEndpoint = endpoint;
     this._range?.focus(endpoint);
-    if (switched) {
-      // A late calendar activation targeting the previous endpoint must not
-      // commit after the intent moved to the other bound.
-      this._activationId++;
-    }
     if (!this.openOnFocus || this._suppressFocusOpen) return;
     const related = event.relatedTarget;
     if (related instanceof Node && this.contains(related)) return;
     if (!this._open) this.show({ moveFocus: false });
-  }
-
-  /** Record grid activation intent (click or keyboard) so a stale,
-   * late-confirmed dateactivate can be recognized and dropped. Each new grid
-   * activation supersedes every earlier pending one.
-   * @param {Event} event */
-  _captureGridIntent(event) {
-    if (this._rangeMode() ? !this._range : !this._field) return;
-    if (event.type === "keydown") {
-      const key = /** @type {KeyboardEvent} */ (event).key;
-      if (key !== "Enter" && key !== " ") return;
-    }
-    if (!(event.target instanceof Element)) return;
-    const cell = event.target.closest(".dp-day[data-date]");
-    const date = cell?.getAttribute("data-date") || "";
-    if (!isDate(date)) return;
-    this._attachIntent(date);
-  }
-
-  /**
-   * Hand a new intent to the calendar's next activation of `date`. Taking a
-   * new generation supersedes every earlier pending activation.
-   * @param {string} date
-   */
-  _attachIntent(date) {
-    if (!this._calendar) return;
-    this._calendar._attachHostIntent(date, { id: ++this._activationId, host: true });
-  }
-
-  /**
-   * Invalidate every pending grid activation: each one carries its own intent,
-   * which now fails the generation check. A programmatic
-   * `calendar.activateDate()` carries none.
-   */
-  _supersedeActivations() {
-    this._activationId++;
   }
 
   /** Whether one bound can receive a user pick right now.
@@ -1877,7 +1773,6 @@ export class DatePickerElement extends HTMLElement {
     }
     this._open = false;
     this._setExpanded(false);
-    this._supersedeActivations();
     this._syncHighlight();
     if (restoreFocus) {
       if (this._rangeMode()) {

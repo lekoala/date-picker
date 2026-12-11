@@ -109,33 +109,9 @@ test("disabling the active bound while open closes the popover", async ({ page }
   await expect(page.locator("#range-picker .dp-picker-button[data-endpoint=end]")).toBeDisabled();
 });
 
-test("a stale activation resolving after the endpoint switched never commits", async ({ page }) => {
-  await page.locator("#start-date").focus();
-  await expect(page.locator("#range-picker .dp-picker-panel")).toBeVisible();
-  await page.evaluate(() => {
-    window.__hang = true;
-  });
-  await page.click("#range-picker .dp-next");
-  await expect(page.locator("#range-picker date-calendar")).toHaveAttribute("display", "2026-10");
-  await page.click('#range-picker .dp-day[data-date="2026-10-13"]');
-
-  // Switch the active endpoint while the availability check is still pending.
-  await page.locator("#end-date").focus();
-  await page.evaluate(() => {
-    window.__hang = false;
-  });
-  await page.waitForFunction(() =>
-    window.__events.some((entry) => entry.startsWith("dateactivate:2026-10-13")),
-  );
-
-  await expect(page.locator("#start-date")).toHaveValue("10/09/2026");
-  await expect(page.locator("#end-date")).toHaveValue("15/09/2026");
-  const events = await page.evaluate(() => window.__events);
-  expect(events.some((entry) => entry.startsWith("rangechange"))).toBe(false);
-  await expect(page.locator("#range-picker")).toHaveJSProperty("open", true);
-});
-
-test("a newer selection supersedes a still-pending older one", async ({ page }) => {
+// The September grid already covers 2026-10-05 (outside days), while
+// 2026-10-13 belongs to the hanging October load.
+test("a pick ignored while its month loads is never replayed after a newer pick", async ({ page }) => {
   await page.locator("#start-date").focus();
   await expect(page.locator("#range-picker .dp-picker-panel")).toBeVisible();
   await page.evaluate(() => {
@@ -143,7 +119,7 @@ test("a newer selection supersedes a still-pending older one", async ({ page }) 
   });
   await page.click("#range-picker .dp-next");
   await page.click('#range-picker .dp-day[data-date="2026-10-13"]');
-  // A second pending activation supersedes the first without waiting for it.
+  // The unknown day is ignored; the known day activates at once.
   await page.click('#range-picker .dp-day[data-date="2026-10-05"]');
   await page.evaluate(() => {
     window.__hang = false;
@@ -153,7 +129,7 @@ test("a newer selection supersedes a still-pending older one", async ({ page }) 
   );
   await page.waitForTimeout(200);
 
-  // Only the newer activation commits, exactly once.
+  // The ignored pick is not replayed when October finishes loading.
   await expect(page.locator("#start-date")).toHaveValue("10/09/2026");
   await expect(page.locator("#end-date")).toHaveValue("05/10/2026");
   const events = await page.evaluate(() => window.__events);
@@ -202,25 +178,4 @@ test("a typed commit pending at disconnect cannot corrupt the reconnected range"
   expect(state.hiddenStart).toBe("2026-09-20");
   expect(state.hiddenEnd).toBe("2026-09-25");
   expect(state.events).toEqual([{ start: "2026-09-20", end: "2026-09-25" }]);
-});
-
-test("an atomic range assignment supersedes a still-pending grid pick", async ({ page }) => {
-  await page.locator("#start-date").focus();
-  await expect(page.locator("#range-picker .dp-picker-panel")).toBeVisible();
-  await page.evaluate(() => {
-    window.__hang = true;
-  });
-  await page.click("#range-picker .dp-next");
-  await page.click('#range-picker .dp-day[data-date="2026-10-13"]');
-  await page.evaluate(() => {
-    document.getElementById("range-picker").range = { start: "2026-09-20", end: "2026-09-25" };
-    window.__hang = false;
-  });
-  await page.waitForFunction(() =>
-    window.__events.some((entry) => entry.startsWith("dateactivate:2026-10-13")),
-  );
-  await page.waitForTimeout(100);
-
-  const range = await page.evaluate(() => document.getElementById("range-picker").range);
-  expect(range).toEqual({ start: "2026-09-20", end: "2026-09-25" });
 });

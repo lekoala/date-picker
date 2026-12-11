@@ -118,7 +118,9 @@ selection. Click, keyboard and the range endpoint drag all go through it, so an
 application that cancels `dateactivate` cannot be bypassed by a different input
 device. With a `source`, a date whose month is not loaded yet is not activated
 (`false`, no event); `await calendar.ensureDate(date)` first to load it. Dates
-of months already loaded stay selectable while another month loads.
+of months already loaded stay selectable while another month loads. A click or
+Enter/Space on a day that is not loaded asks for its month again, which is how
+a user retries after a failed load; the pick itself is never replayed.
 
 A `dateactivate` listener may read the detail and cancel. Assigning `value`
 from it is unsupported and not detected: cancel, or assign from a

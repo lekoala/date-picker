@@ -88,7 +88,7 @@ test("#2 a programmatic value supersedes a pending commit", async ({ page }) => 
   expect(state.events).toEqual([["valuechange", "2026-09-20"]]);
 });
 
-test("#3 closing the popup drops a pending grid activation", async ({ page }) => {
+test("#3 a grid pick on a month still loading is ignored and never replayed", async ({ page }) => {
   await page.evaluate(() => {
     const picker = document.getElementById("life-single");
     picker.value = "2026-09-06";
@@ -105,7 +105,7 @@ test("#3 closing the popup drops a pending grid activation", async ({ page }) =>
   expect(state.events).toEqual([]);
 });
 
-test("#4 switching the active range bound drops the pending activation", async ({ page }) => {
+test("#4 a range pick ignored on a loading month never lands on the other bound", async ({ page }) => {
   await page.evaluate(() => {
     const picker = document.getElementById("life-range");
     picker.range = { start: "2026-09-10", end: "" };
@@ -191,7 +191,7 @@ test("#7 a reconnected picker never resumes the old session", async ({ page }) =
   expect(state.events).toEqual([["valuechange", "2026-09-20"]]);
 });
 
-test("#8 closing the popup drops a pending range activation", async ({ page }) => {
+test("#8 a range pick ignored on a loading month is not replayed after close", async ({ page }) => {
   await page.evaluate(() => {
     const picker = document.getElementById("life-range");
     picker.range = { start: "2026-09-10", end: "" };

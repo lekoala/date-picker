@@ -5,44 +5,75 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("a failed source load never activates a day or selects it", async ({ page }) => {
+  await page.waitForFunction(() =>
+    window.__events.some((entry) => entry.startsWith("source-cal:dateloaderror")),
+  );
   await page.click('#source-cal .dp-day[data-date="2026-09-11"]');
+  // The unknown day is not activated: the click only asks for the month
+  // again, and that retry fails too.
+  await page.waitForFunction(
+    () => window.__events.filter((entry) => entry.startsWith("source-cal:dateloaderror")).length === 2,
+  );
   await expect(page.locator("#source-cal")).toHaveAttribute("value", "2026-09-10");
-  await page.waitForFunction(() => window.__events.includes("source-cal:dateinvalid:2026-09-11"));
   const events = await page.evaluate(() => window.__events);
-  expect(events.some((entry) => entry.startsWith("source-cal:dateactivate"))).toBe(false);
-  expect(events.some((entry) => entry.startsWith("source-cal:datechange"))).toBe(false);
+  expect(events.some((entry) => /^source-cal:(dateactivate|datechange|dateinvalid)/.test(entry))).toBe(false);
 });
 
-test("the same day activates once the source recovers", async ({ page }) => {
-  await page.click('#source-cal .dp-day[data-date="2026-09-11"]');
-  await page.waitForFunction(() => window.__events.includes("source-cal:dateinvalid:2026-09-11"));
+test("a click after a failed load retries it, and the day activates once loaded", async ({ page }) => {
+  await page.waitForFunction(() =>
+    window.__events.some((entry) => entry.startsWith("source-cal:dateloaderror")),
+  );
   await page.evaluate(() => {
     window.__fail = false;
+    window.__loaded = false;
+    document.getElementById("source-cal").addEventListener("dateloadend", () => {
+      window.__loaded = true;
+    });
   });
-  await page.click('#source-cal .dp-day[data-date="2026-09-11"]');
+  const day = page.locator('#source-cal .dp-day[data-date="2026-09-11"]');
+  await day.click();
+  await page.waitForFunction(() => window.__loaded);
+  // The retry confirmed the month but never replays the earlier click.
+  await expect(page.locator("#source-cal")).toHaveAttribute("value", "2026-09-10");
+  await day.click();
   await expect(page.locator("#source-cal")).toHaveAttribute("value", "2026-09-11");
 });
 
-test("a cancelled (stale) load neither activates nor selects a date", async ({ page }) => {
-  // Wait for the initial 2026-09 load to settle as failed, then hang every
-  // later attempt so the click depends on the stale in-flight load.
+test("a click while the month is loading is ignored and never replayed", async ({ page }) => {
   await page.waitForFunction(() =>
     window.__events.some((entry) => entry.startsWith("source-cal:dateloaderror")),
   );
   await page.evaluate(() => {
     window.__fail = false;
     window.__hang = true;
+    window.__loaded = false;
+    document.getElementById("source-cal").addEventListener("dateloadend", () => {
+      window.__loaded = true;
+    });
   });
-  const day = page.locator('#source-cal .dp-day[data-date="2026-09-11"]');
-  await day.click();
-  // Navigating away aborts the in-flight load the click is waiting on.
-  await page.locator("#source-cal .dp-prev").click();
-  await expect(page.locator("#source-cal")).toHaveAttribute("display", "2026-08");
-  await page.waitForFunction(() => window.__events.includes("source-cal:dateinvalid:2026-09-11"));
+  await page.click('#source-cal .dp-day[data-date="2026-09-11"]');
+  await page.click('#source-cal .dp-day[data-date="2026-09-11"]');
+  await page.evaluate(() => {
+    window.__hang = false;
+  });
+  await page.waitForFunction(() => window.__loaded);
   const events = await page.evaluate(() => window.__events);
-  expect(events.some((entry) => entry.startsWith("source-cal:dateactivate"))).toBe(false);
-  expect(events.some((entry) => entry.startsWith("source-cal:datechange"))).toBe(false);
+  expect(events.some((entry) => /^source-cal:(dateactivate|datechange)/.test(entry))).toBe(false);
   await expect(page.locator("#source-cal")).toHaveAttribute("value", "2026-09-10");
+});
+
+test("a day of a loaded month stays selectable while another month loads", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.__fail = false;
+    const calendar = document.getElementById("source-cal");
+    await calendar.refreshSource();
+    // September is loaded; October now hangs. Its grid starts with late
+    // September days, which the September load already covered.
+    window.__hang = true;
+    calendar.display = "2026-10";
+  });
+  await page.click('#source-cal .dp-day[data-date="2026-09-28"]');
+  await expect(page.locator("#source-cal")).toHaveAttribute("value", "2026-09-28");
 });
 
 test("a failed source load blocks typed validation and the ISO submit value", async ({ page }) => {
@@ -126,72 +157,6 @@ test("a source reload revalidates without resetting the visible month", async ({
   await expect(page.locator('#source-picker input[type="hidden"][name="source-field"]')).toHaveValue(
     "2026-09-06",
   );
-});
-
-test("a grid pick resolving after close and a programmatic value never overwrites it", async ({ page }) => {
-  await page.evaluate(() => {
-    window.__fail = false;
-    window.__hang = true;
-  });
-  await page.click("#source-picker .dp-picker-button");
-  await page.click('#source-picker .dp-day[data-date="2026-09-12"]');
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#source-picker")).toHaveJSProperty("open", false);
-  await page.evaluate(() => {
-    document.getElementById("source-picker").value = "2026-09-20";
-    window.__hang = false;
-  });
-  await page.waitForFunction(() => window.__events.includes("source-picker:dateactivate:2026-09-12"));
-  await page.waitForTimeout(100);
-
-  await expect(page.locator("#source-picker")).toHaveJSProperty("value", "2026-09-20");
-  await expect(page.locator('#source-picker input[type="hidden"][name="source-field"]')).toHaveValue(
-    "2026-09-20",
-  );
-});
-
-test("two picks of the same day resolving after close never commit", async ({ page }) => {
-  await page.evaluate(() => {
-    window.__fail = false;
-    window.__hang = true;
-    // A fresh source keeps the month pending, so both picks await it.
-    document.getElementById("source-picker").source = window.__source;
-  });
-  await page.click("#source-picker .dp-picker-button");
-  // The second pick restarts the load: the first one fails as cancelled and
-  // must not take the second pick's intent with it.
-  await page.click('#source-picker .dp-day[data-date="2026-09-12"]');
-  await page.click('#source-picker .dp-day[data-date="2026-09-12"]');
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#source-picker")).toHaveJSProperty("open", false);
-  await page.evaluate(() => {
-    window.__hang = false;
-  });
-  await page.waitForFunction(() => window.__events.includes("source-picker:dateactivate:2026-09-12"));
-  await page.waitForTimeout(100);
-
-  await expect(page.locator("#source-picker")).toHaveJSProperty("value", "2026-09-06");
-});
-
-test("two picks of the same day commit once while the popup stays open", async ({ page }) => {
-  await page.evaluate(() => {
-    window.__fail = false;
-    window.__hang = true;
-    window.__changes = 0;
-    const picker = document.getElementById("source-picker");
-    picker.source = window.__source;
-    picker.addEventListener("change", () => window.__changes++);
-  });
-  await page.click("#source-picker .dp-picker-button");
-  await page.click('#source-picker .dp-day[data-date="2026-09-12"]');
-  await page.click('#source-picker .dp-day[data-date="2026-09-12"]');
-  await page.evaluate(() => {
-    window.__hang = false;
-  });
-
-  await expect(page.locator("#source-picker")).toHaveJSProperty("value", "2026-09-12");
-  await page.waitForTimeout(100);
-  expect(await page.evaluate(() => window.__changes)).toBe(1);
 });
 
 test("validate() on an emptied field clears the canonical value and hidden ISO", async ({ page }) => {

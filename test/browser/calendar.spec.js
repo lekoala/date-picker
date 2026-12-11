@@ -158,20 +158,24 @@ test("disconnecting during dateactivate prevents selection and commit events", a
   });
 });
 
-test("an activation cannot cross a disconnect and reconnect", async ({ page }) => {
-  const state = await page.evaluate(async () => {
+test("a dateactivate listener that reconnects the calendar still ends the activation", async ({ page }) => {
+  const state = await page.evaluate(() => {
     const calendar = document.createElement("date-calendar");
     calendar.selection = "single";
+    calendar.value = "2026-09-09";
     calendar.display = "2026-09";
-    let activations = 0;
-    calendar.addEventListener("dateactivate", () => activations++);
     document.body.append(calendar);
-    const pending = calendar.activateDate("2026-09-10");
-    calendar.remove();
-    document.body.append(calendar);
-    return { accepted: await pending, activations, value: calendar.value };
+    const events = [];
+    // Disconnect is teardown even when the element comes straight back: the
+    // activation belonged to the old session.
+    calendar.addEventListener("dateactivate", () => document.body.append(calendar), { once: true });
+    for (const type of ["datechange", "change"]) {
+      calendar.addEventListener(type, () => events.push(type));
+    }
+    const accepted = calendar.activateDate("2026-09-10");
+    return { accepted, connected: calendar.isConnected, value: calendar.value, events };
   });
-  expect(state).toEqual({ accepted: false, activations: 0, value: "" });
+  expect(state).toEqual({ accepted: false, connected: true, value: "2026-09-09", events: [] });
 });
 
 test("a focus microtask cannot steal focus after reconnect", async ({ page }) => {
@@ -1169,62 +1173,6 @@ test("cancelling dateactivate after an outside-month click still renders the nav
   expect(result.heading).toContain("August 2026");
   expect(result.value).toBe("2026-09-10");
   expect(result.roving).toBe("2026-08-31");
-});
-
-test("a pending activation never overwrites a newer programmatic value", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const calendar = document.createElement("date-calendar");
-    calendar.display = "2026-09";
-    let release = () => {};
-    let gate = new Promise((resolve) => {
-      release = resolve;
-    });
-    calendar.source = (_range, { signal }) =>
-      new Promise((resolve, reject) => {
-        gate.then(resolve);
-        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
-          once: true,
-        });
-      });
-    document.body.append(calendar);
-    const changes = [];
-    calendar.addEventListener("datechange", (event) => changes.push(event.detail.value));
-
-    const first = calendar.activateDate("2026-09-12");
-    calendar.value = "2026-09-20";
-    release();
-    const firstResult = await first;
-    const afterFirst = { result: firstResult, value: calendar.value, changes: [...changes] };
-
-    // Reassigning the same value is still a newer programmatic intention.
-    gate = new Promise((resolve) => {
-      release = resolve;
-    });
-    // A fresh month range is needed so ensureDate actually waits again.
-    const second = calendar.activateDate("2026-10-12");
-    calendar.value = "2026-09-20";
-    release();
-    const secondResult = await second;
-    const afterSecond = { result: secondResult, value: calendar.value, changes: [...changes] };
-
-    // A listener that assigns value during dateactivate supersedes the commit.
-    calendar.source = async () => ({ dates: {} });
-    calendar.addEventListener(
-      "dateactivate",
-      () => {
-        calendar.value = "2026-09-21";
-      },
-      { once: true },
-    );
-    const thirdResult = await calendar.activateDate("2026-09-12");
-    const afterThird = { result: thirdResult, value: calendar.value, changes: [...changes] };
-    calendar.remove();
-    return { afterFirst, afterSecond, afterThird };
-  });
-  expect(result.afterFirst).toEqual({ result: false, value: "2026-09-20", changes: [] });
-  expect(result.afterSecond.result).toBe(false);
-  expect(result.afterSecond.value).toBe("2026-09-20");
-  expect(result.afterThird).toEqual({ result: false, value: "2026-09-21", changes: [] });
 });
 
 test("arrow keys at the canonical edges are consumed without throwing", async ({ page }) => {

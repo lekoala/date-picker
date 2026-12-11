@@ -101,7 +101,6 @@ const clamp = (date, bound, range) =>
     : range.start && date < range.start ? range.start : date;
 
 let armed = null;
-let gesture = 0; // app-owned intent generation
 
 const cancel = () => { armed = null; };
 
@@ -118,11 +117,11 @@ calendar.addEventListener("pointerdown", (event) => {
   const bound = start ? "start" : "end";
   if (!isEditable(bound)) return;
   event.preventDefault(); // otherwise Firefox starts a text-selection drag
-  armed = { id: ++gesture, bound, x: event.clientX, y: event.clientY };
+  armed = { bound, x: event.clientX, y: event.clientY };
   calendar.setPointerCapture(event.pointerId);
 });
 
-calendar.addEventListener("pointerup", async (event) => {
+calendar.addEventListener("pointerup", (event) => {
   const drag = armed;
   armed = null;
   if (!drag) return;
@@ -135,12 +134,10 @@ calendar.addEventListener("pointerup", async (event) => {
   if (!date || !range?.start || !range?.end) return;
   const next = clamp(date, drag.bound, range);
   if (next === range[drag.bound]) return;
-  // Availability plus the cancelable dateactivate veto, in one public call.
-  if (!(await calendar.activateDate(next))) return;
-  // A newer gesture supersedes this one, and a concurrent range change wins.
-  if (drag.id !== gesture || !picker.open) return;
-  const current = picker.range;
-  if (!current || current.start !== range.start || current.end !== range.end) return;
+  // Availability plus the cancelable dateactivate veto, in one synchronous
+  // public call. A day whose month is not loaded yet returns false: the drag
+  // moves nothing.
+  if (!calendar.activateDate(next)) return;
   picker.range = drag.bound === "start"
     ? { start: next, end: range.end }
     : { start: range.start, end: next };
@@ -158,9 +155,7 @@ What the recipe implements, and `test/browser/app-owned-drag.spec.js` covers:
 - a new primary press supersedes any stale armed gesture; `pointercancel` and `lostpointercapture` abandon it;
 - pointer capture, so a drag that leaves the grid still ends correctly;
 - the bound the gesture started on, clamped against the opposite bound;
-- availability plus the cancelable `dateactivate` veto through `activateDate()`;
-- an app-owned generation, so the older of two pending gestures never wins;
-- a committed-range check after the await, so a programmatic or validation-driven `rangechange` during availability wins;
+- availability plus the cancelable `dateactivate` veto through `activateDate()`, which is synchronous: a day whose month is not loaded yet moves nothing, and no state can change between the check and the `range` write;
 - one `rangechange`, plus native `input`/`change` only on the bound that moved.
 
 What stays application-owned, and is **not** provided by this recipe:
@@ -168,6 +163,6 @@ What stays application-owned, and is **not** provided by this recipe:
 - touch: the recipe handles mouse and pen only; add `touch-action`, a threshold and long-press policy if you need touch dragging;
 - a cursor affordance: the removed `data-range-drag` styling is gone, style your own;
 - a draft typed in the *other* bound: writing `picker.range` reformats both committed fields, so the draft is discarded;
-- a mid-flight active-endpoint switch: the recipe applies the bound the gesture started on.
+- an active-endpoint switch during the gesture: the recipe applies the bound the gesture started on.
 
 The component still guarantees the parts that belong to it: the activation is availability-checked and cancellable, and only a displayable (ordered) pair is ever forwarded to `highlightedRange`.

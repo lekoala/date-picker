@@ -217,7 +217,7 @@ Loading source data is the only asynchronous work. A load writes availability in
 |---|---|---|---|
 | enabled | no source, or its month is loaded, and the resolved state (§5) is enabled | proceeds | commits |
 | disabled | the resolved state is disabled (`min`/`max`, `dateState`, `isDateDisabled`, source) | `dateinvalid` | invalid (`outOfRangeDate` / `unavailableDate`) |
-| unknown | a source is set, no known constraint refuses the date, and its month is not loaded (loading, failed or cancelled) | ignored, nothing is emitted | **pending** |
+| unknown | a source is set, no known constraint refuses the date, and its month is not loaded (loading, failed or cancelled) | ignored, nothing is emitted; a user pick requests the month's load | **pending** |
 
 Known constraints decide first: a date outside `min`/`max`, or refused by `dateState`/`isDateDisabled`, is disabled at once and requests no load. Unknown is a property of a date, not of the component: while one month loads, the dates of months already loaded stay selectable.
 
@@ -244,7 +244,7 @@ When a load ends (`dateloadend` or `dateloaderror`), the picker revalidates the 
 - an `editing` field is left alone: a load never commits a draft the user has not committed;
 - a committed value is rechecked against the new availability. A value the source now refuses keeps its text and hidden ISO, since a load never changes a value, but it reports `unavailableDate` and `aria-invalid`, so native validation blocks the submission until the value changes.
 
-Revalidation reads availability; it never requests a load. Only a typed commit or `validate()` requests one, so a failing source cannot cause a retry loop.
+Revalidation reads availability; it never requests a load. Only a user action requests one (a typed commit, a pick on an unknown day) or `validate()`, so a failing source cannot cause a retry loop, and a click after a failed load is how the user retries. A pick that requested a load is never replayed when the load ends.
 
 A draft stops being pending as soon as it is edited, replaced by a programmatic `value`/`range`, restored by a form reset, or torn down. Nothing remembers it: the load that ends later only finds the current state.
 

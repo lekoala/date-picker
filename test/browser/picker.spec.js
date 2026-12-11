@@ -365,49 +365,6 @@ test("explicit validate rechecks constraints on an already-selected value", asyn
   await expect(page.locator("#simple-picker")).toHaveAttribute("value", "2026-09-06");
 });
 
-test("a dateactivate listener assigning calendar.value rejects the picker commit", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const picker = document.createElement("date-picker");
-    picker.locale = "en-CA";
-    const input = document.createElement("input");
-    input.name = "rejected-date";
-    input.value = "2026-09-06";
-    picker.append(input);
-    document.body.append(picker);
-    const events = [];
-    picker.addEventListener("valuechange", () => events.push("valuechange"));
-    picker.addEventListener("input", () => events.push("input"));
-    picker.addEventListener("change", () => events.push("change"));
-    const hidden = () => picker.querySelector('input[type="hidden"]')?.value;
-    picker.calendar.addEventListener(
-      "dateactivate",
-      () => {
-        picker.calendar.value = "2026-09-20";
-      },
-      { once: true },
-    );
-    const rejected = await picker.calendar.activateDate("2026-09-12");
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    const afterRejected = { accepted: rejected, value: picker.value, hidden: hidden(), events: [...events] };
-    events.length = 0;
-    const accepted = await picker.calendar.activateDate("2026-09-12");
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    const afterAccepted = { accepted, value: picker.value, hidden: hidden(), events: [...events] };
-    picker.remove();
-    return { afterRejected, afterAccepted };
-  });
-  expect(result.afterRejected).toEqual({
-    accepted: false,
-    value: "2026-09-06",
-    hidden: "2026-09-06",
-    events: [],
-  });
-  expect(result.afterAccepted.accepted).toBe(true);
-  expect(result.afterAccepted.value).toBe("2026-09-12");
-  expect(result.afterAccepted.hidden).toBe("2026-09-12");
-  expect(result.afterAccepted.events).toContain("valuechange");
-});
-
 test("month-format forwards short months to the popup calendar", async ({ page }) => {
   await page.evaluate(() => {
     const picker = document.createElement("date-picker");

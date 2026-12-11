@@ -45,8 +45,6 @@ function trimClassMembers(source) {
 
 for (const path of [join(root, "date-calendar.d.ts"), join(root, "date-picker.d.ts")]) {
   let output = trimClassMembers(readFileSync(path, "utf8"));
-  output = output.replace(/export type PickIntent = \{[\s\S]*?^};\n/m, "");
-  output = output.replace(/\/\*\* A grid activation intent[\s\S]*?PickIntent \*\/\n/, "");
   output = output.replace(/\/\/# sourceMappingURL=.*\n?$/, "");
   if (path.endsWith("date-picker.d.ts")) {
     output = output
@@ -62,18 +60,14 @@ for (const path of [join(root, "date-calendar.d.ts"), join(root, "date-picker.d.
   // The exact-string removals above must not silently become no-ops when the
   // declaration emitter changes shape: a surviving internal reference (its
   // .d.ts is deleted below) would ship a broken declaration.
-  for (const internal of ["./date-field.js", "./activation-intents.js"]) {
+  for (const internal of ["./date-field.js"]) {
     if (output.includes(`from "${internal}"`))
       throw new Error(`${path} still imports internal declarations from ${internal}`);
   }
-  if (/export type PickIntent/.test(output))
-    throw new Error(`${path} still exports the internal PickIntent type`);
   writeFileSync(path, output);
 }
 
 for (const name of [
-  "activation-intents.d.ts",
-  "activation-intents.d.ts.map",
   "date-calendar.d.ts.map",
   "date-field.d.ts",
   "date-field.d.ts.map",

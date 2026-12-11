@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed (breaking)
+
+Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading source data is the only asynchronous work.
+
+- `calendar.activateDate()` is synchronous and returns a boolean; awaiting it still works. With a `source`, a day whose month is not loaded yet is not activated and emits nothing (no `dateinvalid`, no deferred activation): load it first with `await calendar.ensureDate(date)`. Dates of months already loaded stay selectable while another month loads.
+- A click or Enter/Space on a day whose month is not loaded requests that month again, which is how a user retries after a failed load. The pick itself is never replayed when the load ends.
+- The picker commits a calendar pick synchronously, right after `dateactivate` has finished dispatching, instead of in a microtask. A `preventDefault()` from any listener, ancestors included, is still respected.
+- Writing `value`/`range` from a `dateactivate` listener is unsupported and no longer detected: cancel with `preventDefault()`, or assign from a notification (`datechange`, `change`, `valuechange`, `rangechange`). A listener that disconnects the calendar, even if it reconnects it, ends the activation.
+- The app-owned endpoint drag recipe (`docs/CALENDAR-INTEGRATION.md`) drops its gesture generation and post-`await` range check: with a synchronous `activateDate()`, nothing can change the range between the check and the write.
+
 ### Fixed
 
 - The previous/next month buttons no longer drop keyboard focus on `<body>` when they reach `min`/`max`: they use `aria-disabled` instead of native `disabled`, stay focusable and announced as unavailable, and ignore Enter, Space and clicks. `previousMonth()`/`nextMonth()` share the same rule, so a call at the bound no longer moves `focusedDate`.
@@ -9,7 +19,6 @@
 - A typed commit that settles after its field was disabled or made readonly is dropped instead of changing the canonical value; `validate()` still applies on readonly fields but never onto a field disabled while in flight (including the automatic revalidation after a source load).
 - Form reset in range mode now follows each bound's own form: when only one bound's form resets, only that bound restores its default; a cancelled reset restores nothing, and pending commits on affected fields are invalidated immediately.
 - Clicking an outside-month day on a standalone `<date-calendar>` now renders the navigated month coherently (heading, display, selection and the single roving tab stop agree), including when the activation is cancelled.
-- A pending calendar activation can no longer overwrite a newer programmatic `value`: assignments (including same-value ones and `dateactivate` listeners assigning synchronously) supersede it through an activation generation.
 - Arrow/Page keys at the canonical edges (`0001-01-01`, `9999-12-31`) are consumed without throwing, and a clamped `display` set by attribute is reflected back to the attribute.
 - The Intl date adapter now pads years below 1000 to four digits in the locale's digits, so every canonical year round-trips through `format`/`parse`; the parser still requires a four-digit year.
 - `linkDateRange` adopts author bounds changed after linking instead of overwriting them, and cleanup no longer clobbers an author change made since the last sync.
@@ -17,7 +26,6 @@
 - `dates.daysInMonth` rejects out-of-range components with a `RangeError` instead of answering silently.
 - A non-user validation (`validate()` or the automatic revalidation after a source load) that settles after its field was disabled no longer clears the hidden ISO or writes validity: `DateFieldController.commit()` now refuses all effects on a disabled field itself, instead of leaving them written for the coordinator to disown.
 - `<date-calendar>` paints the new selection before dispatching `datechange`/`change`, so a value assigned by a listener during those events is the final painted selection instead of being overpainted by the activation.
-- An activation superseded during `dateactivate` dispatch (a listener assigned a newer `value`) now propagates its rejection to the picker's deferred commit: no canonical write and no `input`/`change`/`valuechange` events are emitted for the superseded date.
 - Teardown removes the component-owned `aria-invalid` marker even when the application already cleared the custom validity message itself; generated `placeholder`/`inputmode` ownership markers are dropped at disconnect so authored values set while detached survive a reconnect.
 - Resetting one range bound's form now validates only that bound: an uncommitted draft in the other bound stays a draft instead of being committed by the blanket `validate()`.
 
