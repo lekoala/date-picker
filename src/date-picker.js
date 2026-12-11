@@ -1066,9 +1066,9 @@ export class DatePickerElement extends HTMLElement {
   _setPreview(date) {
     const calendar = this._calendar;
     if (!calendar || !this._range || !this._open) return;
-    // A cell already known to be unavailable must not promise a band that the
-    // commit would refuse.
-    const candidate = isDate(date) && !calendar.getDateState(date).disabled ? date : "";
+    // Same decision as the activation (§11.1): a day that is disabled, or whose
+    // month is not loaded yet, must not promise a band the pick would not commit.
+    const candidate = isDate(date) && calendar._availability(date) === "enabled" ? date : "";
     // pointerover bubbles from cell children: skip recomputing (and repainting)
     // when the candidate, the range state and bound editability are unchanged.
     const key = [
@@ -1354,8 +1354,10 @@ export class DatePickerElement extends HTMLElement {
     if (which && this._orderTags.has(index)) return;
     const answer = field.canonical ? this._availabilityOf(field.canonical) : null;
     if (answer?.status === "disabled") field.setValidity(answer.message, { announce: true });
-    // Clear only a refusal this check reported earlier: an authored
-    // aria-invalid (a server-side error) stays until the first commit.
+    // On a clean field outside a range order error, the only custom validity
+    // is a refusal from an earlier recheck: clear it once the value is
+    // accepted again. Without one, leave aria-invalid alone, so an authored
+    // one (a server-side error) stays until the first commit.
     else if (field.input.validity.customError) field.setValidity("");
   }
 

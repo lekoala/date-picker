@@ -571,3 +571,113 @@ test("#22 range validate() waits for two unknown months, one at a time", async (
   expect(state.valid).toBe(true);
   expect(state.range).toEqual({ start: "2026-09-12", end: "2026-11-20" });
 });
+
+test("#23 an unparsable authored value is kept as a draft and judged by the connection validation", async ({
+  page,
+}) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.createElement("date-picker");
+    picker.setAttribute("locale", "en-CA");
+    picker.innerHTML = '<input name="draft" value="garbage">';
+    const events = [];
+    picker.addEventListener("valuechange", (event) => events.push(event.detail.value));
+    document.getElementById("single-form").append(picker);
+    const input = picker.querySelector("input:not([type=hidden])");
+    const hidden = picker.querySelector('input[type="hidden"][name="draft"]');
+    const snapshot = () => ({
+      text: input.value,
+      value: picker.value,
+      hidden: hidden.value,
+      message: input.validationMessage,
+      ariaInvalid: input.getAttribute("aria-invalid"),
+    });
+    const connected = snapshot();
+    const valid = await picker.validate();
+    const validated = snapshot();
+    // Editing ends the failure announcement; the gate holds until a commit.
+    input.value = "2026-09";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const editing = snapshot();
+    input.value = "2026-09-12";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return {
+      invalidDate: picker.messages.invalidDate,
+      connected,
+      valid,
+      validated,
+      editing,
+      fixed: snapshot(),
+      events,
+    };
+  });
+  // Kept like typed text, then committed by the connection validation: no
+  // ISO, the gate holds and the failure is announced (a server-rendered error).
+  expect(state.connected).toEqual({
+    text: "garbage",
+    value: "",
+    hidden: "",
+    message: state.invalidDate,
+    ariaInvalid: "true",
+  });
+  expect(state.valid).toBe(false);
+  expect(state.validated).toEqual(state.connected);
+  expect(state.editing).toMatchObject({
+    value: "",
+    hidden: "",
+    message: state.invalidDate,
+    ariaInvalid: null,
+  });
+  expect(state.fixed).toEqual({
+    text: "2026-09-12",
+    value: "2026-09-12",
+    hidden: "2026-09-12",
+    message: "",
+    ariaInvalid: null,
+  });
+  expect(state.events).toEqual(["2026-09-12"]);
+});
+
+test("#24 a value assigned by a valuechange listener is the last word after a grid pick", async ({
+  page,
+}) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    const log = [];
+    picker.addEventListener("valuechange", (event) => {
+      log.push(["valuechange", event.detail.value]);
+      if (event.detail.value === "2026-09-20") picker.value = "2026-09-25";
+    });
+    input.addEventListener("change", () => log.push(["change", picker.value]));
+    // The popup calendar is internal: it emits no selection notification.
+    picker.calendar.addEventListener("datechange", () => log.push(["datechange"]));
+    picker.calendar.display = "2026-09";
+    picker.show();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    picker.querySelector('.dp-day[data-date="2026-09-20"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return {
+      log,
+      value: picker.value,
+      text: input.value,
+      hidden: picker.querySelector('input[type="hidden"]').value,
+      calendar: picker.calendar.value,
+      selected: [...picker.querySelectorAll('.dp-day[aria-selected="true"]')].map(
+        (cell) => cell.dataset.date,
+      ),
+    };
+  });
+  expect(state.log).toEqual([
+    ["valuechange", "2026-09-20"],
+    ["valuechange", "2026-09-25"],
+    ["change", "2026-09-25"],
+  ]);
+  expect(state).toMatchObject({
+    value: "2026-09-25",
+    text: "2026-09-25",
+    hidden: "2026-09-25",
+    calendar: "2026-09-25",
+    selected: ["2026-09-25"],
+  });
+});

@@ -64,7 +64,7 @@ export class DateFieldController {
      * whose availability is unknown, `invalid` failed its last commit.
      * @type {"clean" | "editing" | "pending" | "invalid"}
      */
-    this.status = "clean";
+    this._status = "clean";
     /** Connect-time `name` attribute, restored by teardown (null: none). @type {string | null} */
     this._originalName = null;
     /** @type {MutationObserver | null} */
@@ -179,11 +179,16 @@ export class DateFieldController {
     if (this.hidden) this.hidden.disabled = this.input.disabled;
   }
 
+  /** Draft status (§11.1); only this controller's own transitions write it. */
+  get status() {
+    return this._status;
+  }
+
   /** Whether the visible text needs a commit. The text belongs to the user
    * (§11.3): a direct write to `input.value` is unsupported, so the status
    * alone tells. */
   get isDirty() {
-    return this.status !== "clean";
+    return this._status !== "clean";
   }
 
   /**
@@ -194,7 +199,7 @@ export class DateFieldController {
   setDraft(text) {
     this.input.value = text;
     this._entryText = text;
-    this.status = "editing";
+    this._status = "editing";
     if (this.hidden) this.hidden.value = "";
     this.setValidity(this.messages.invalidDate);
   }
@@ -296,12 +301,12 @@ export class DateFieldController {
     const text = input.value.trim();
     const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
     if (text === canonical) {
-      this.status = "clean";
+      this._status = "clean";
       if (this.hidden) this.hidden.value = this.canonical;
       this.setValidity("");
       return;
     }
-    this.status = "editing";
+    this._status = "editing";
     if (this.hidden) this.hidden.value = "";
     if (!text) {
       this.setValidity("");
@@ -344,7 +349,7 @@ export class DateFieldController {
       if (this.hidden) this.hidden.value = "";
       // Not an error yet: the submission gate holds, nothing is announced.
       this.setValidity(this.messages.checkingDate);
-      this.status = "pending";
+      this._status = "pending";
       return { status: "pending", date: parsed };
     }
     if (answer.status !== "enabled") {
@@ -357,7 +362,7 @@ export class DateFieldController {
   _fail(message) {
     if (this.hidden) this.hidden.value = "";
     this.setValidity(message, { announce: true });
-    this.status = "invalid";
+    this._status = "invalid";
     return { status: "invalid" };
   }
 
@@ -370,7 +375,7 @@ export class DateFieldController {
     if (next && !isDate(next)) throw new TypeError(`Invalid date-picker value: ${next}`);
     // Applying a value replaces any draft, pending or invalid included.
     this.canonical = next;
-    this.status = "clean";
+    this._status = "clean";
     if (this.hidden) this.hidden.value = next;
     if (options.format !== false) this.input.value = next ? this.adapter.format(next) : "";
     this._entryText = this.input.value;
@@ -389,7 +394,7 @@ export class DateFieldController {
    * owned while enhanced, and the hidden field is removed. A disconnect is a
    * teardown, not a pause: a reconnected picker rebuilds from the live DOM. */
   teardown() {
-    this.status = "clean";
+    this._status = "clean";
     this._attributeObserver?.disconnect();
     this._attributeObserver = null;
     this.setValidity("");

@@ -23,6 +23,7 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 
 ### Fixed
 
+- The range preview no longer projects a band onto a day whose month is still loading: it uses the same availability decision as the pick, which ignores such a day.
 - The previous/next month buttons no longer drop keyboard focus on `<body>` when they reach `min`/`max`: they use `aria-disabled` instead of native `disabled`, stay focusable and announced as unavailable, and ignore Enter, Space and clicks. `previousMonth()`/`nextMonth()` share the same rule, so a call at the bound no longer moves `focusedDate`.
 - Teardown gives the date input back its connect-time `name` and clears the component's custom validity, `aria-invalid`, generated `placeholder` and `inputmode`, returning a working native field.
 - A typed commit never writes into a disabled or readonly field; `validate()` still applies on readonly fields but never on a disabled one.

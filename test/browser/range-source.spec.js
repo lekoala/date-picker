@@ -136,6 +136,28 @@ test("a pick ignored while its month loads is never replayed after a newer pick"
   expect(events.filter((entry) => entry.startsWith("rangechange"))).toHaveLength(1);
 });
 
+test("the preview promises nothing on a day whose month is still loading", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("range-picker").range = { start: "2026-09-10", end: "" };
+  });
+  await page.locator("#start-date").focus();
+  await expect(page.locator("#range-picker .dp-picker-panel")).toBeVisible();
+  await page.evaluate(() => {
+    window.__hang = true;
+  });
+  await page.click("#range-picker .dp-next");
+  const calendar = page.locator("#range-picker date-calendar");
+  // October is loading: a pick there is ignored, so no band is projected.
+  await page.hover('#range-picker .dp-day[data-date="2026-10-13"]');
+  await expect(calendar).not.toHaveAttribute("data-range-preview", /.*/);
+  // 2026-10-05 was covered by the September grid's load: it previews.
+  await page.hover('#range-picker .dp-day[data-date="2026-10-05"]');
+  await expect(calendar).toHaveAttribute("data-range-preview", "");
+  await page.evaluate(() => {
+    window.__hang = false;
+  });
+});
+
 test("a source reload during range navigation keeps the visible month", async ({ page }) => {
   await page.locator("#start-date").focus();
   await expect(page.locator("#range-picker .dp-picker-panel")).toBeVisible();
