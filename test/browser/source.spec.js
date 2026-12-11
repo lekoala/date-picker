@@ -76,6 +76,28 @@ test("a day of a loaded month stays selectable while another month loads", async
   await expect(page.locator("#source-cal")).toHaveAttribute("value", "2026-09-28");
 });
 
+test("a load ending while the year is being typed keeps the typed text", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.__fail = false;
+    window.__hang = true;
+    window.__loaded = false;
+    const calendar = document.getElementById("source-cal");
+    calendar.addEventListener("dateloadend", () => {
+      window.__loaded = true;
+    });
+    calendar.display = "2026-10";
+  });
+  const year = page.locator("#source-cal .dp-year-input");
+  await year.fill("202");
+  await page.evaluate(() => {
+    window.__hang = false;
+  });
+  await page.waitForFunction(() => window.__loaded);
+  // A load only changes availability: the header is not reprojected.
+  await expect(year).toHaveValue("202");
+  await expect(year).toBeFocused();
+});
+
 test("a failed source load blocks typed validation and the ISO submit value", async ({ page }) => {
   const hidden = page.locator('#source-picker input[type="hidden"][name="source-field"]');
   await page.fill("#source-date", "10/09/2026");
@@ -245,6 +267,66 @@ test("a detached element keeps author attributes and normalizes only on read", a
   });
   // No reflection and no constraint sync on a detached element.
   expect(detached).toEqual({ valueAttribute: "bogus", minAttribute: "not-a-date", min: "" });
+});
+
+test("value assignments before connection and while detached are what connect adopts", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const picker = document.createElement("date-picker");
+    picker.innerHTML = '<input name="when">';
+    picker.value = "2026-03-04";
+    const assigned = picker.value;
+    // The reflected attribute holds a detached value: writing it is assigning.
+    picker.setAttribute("value", "2026-05-06");
+    const fromAttribute = picker.value;
+    document.body.append(picker);
+    const hidden = picker.querySelector('input[type="hidden"]');
+    const connected = [picker.value, hidden?.value];
+    picker.value = "2026-07-08";
+    picker.remove();
+    const detached = [picker.value, picker.getAttribute("value")];
+    return { assigned, fromAttribute, connected, detached };
+  });
+  expect(state).toEqual({
+    assigned: "2026-03-04",
+    fromAttribute: "2026-05-06",
+    connected: ["2026-05-06", "2026-05-06"],
+    // Disconnected: the field is gone, the attribute still holds the value.
+    detached: ["2026-07-08", "2026-07-08"],
+  });
+});
+
+test("a reconnect adopts a detached clear and notifies nothing", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const picker = document.createElement("date-picker");
+    picker.innerHTML = '<input name="when">';
+    picker.value = "2026-05-06";
+    document.body.append(picker);
+    let changes = 0;
+    picker.addEventListener("valuechange", () => {
+      changes += 1;
+    });
+    // Remove and reinsert: the same value is adopted, which is not a change.
+    picker.remove();
+    document.body.append(picker);
+    const sameValue = changes;
+    const read = () => [picker.value, picker.querySelector('input[type="hidden"]')?.value];
+    // A clear made while detached (property or attribute) survives the
+    // input text the native field still shows.
+    picker.remove();
+    picker.value = "";
+    document.body.append(picker);
+    const clearedByProperty = read();
+    picker.value = "2026-05-06";
+    picker.remove();
+    picker.setAttribute("value", "");
+    document.body.append(picker);
+    return { sameValue, clearedByProperty, clearedByAttribute: read() };
+  });
+  expect(state).toEqual({
+    sameValue: 0,
+    clearedByProperty: ["", ""],
+    clearedByAttribute: ["", ""],
+  });
 });
 
 test("validate() falls back to native input validity while disconnected", async ({ page }) => {

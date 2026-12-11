@@ -81,6 +81,7 @@ for (const p of mustInclude) {
 
 for (const p of [
   "dist/types/date-field.d.ts",
+  "dist/types/day-view.d.ts",
   "dist/types/session.d.ts",
   "dist/types/time.d.ts",
   "dist/types/upgrade-properties.d.ts",

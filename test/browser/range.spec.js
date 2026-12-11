@@ -101,6 +101,21 @@ test("the start trigger fills start, then the flow moves to end", async ({ page 
   await expect(page.locator("#stay-start")).toHaveValue("10/09/2026");
 });
 
+test("a programmatic reopening resumes the range on its active bound", async ({ page }) => {
+  await page.click("#stay-picker .dp-picker-button[data-endpoint=start]");
+  await page.click('#stay-picker .dp-day[data-date="2026-09-10"]');
+  // Closed between the two picks, then reopened without an endpoint: the
+  // workflow continues on end, where the first pick moved it.
+  await page.evaluate(() => {
+    const picker = document.getElementById("stay-picker");
+    picker.hide();
+    picker.show();
+  });
+  await page.click('#stay-picker .dp-day[data-date="2026-09-15"]');
+  await expect(page.locator("#stay-start")).toHaveValue("10/09/2026");
+  await expect(page.locator("#stay-end")).toHaveValue("15/09/2026");
+});
+
 test("the end trigger targets the end bound", async ({ page }) => {
   await page.click("#stay-picker .dp-picker-button[data-endpoint=end]");
   await expect(page.locator("#stay-picker .dp-picker-panel")).toBeVisible();
@@ -184,6 +199,46 @@ test("picker.range assigns atomically with a single rangechange", async ({ page 
     hiddenStart: "2026-09-10",
     hiddenEnd: "2026-09-15",
   });
+});
+
+test("validate() keeps the order error on the bound modified last", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("stay-picker").range = { start: "2026-09-10", end: "2026-09-15" };
+  });
+  await page.fill("#stay-start", "20/09/2026");
+  await page.locator("#stay-start").blur();
+  const read = () =>
+    page.evaluate(() => [
+      Boolean(document.getElementById("stay-start").validationMessage),
+      Boolean(document.getElementById("stay-end").validationMessage),
+    ]);
+  expect(await read()).toEqual([true, false]);
+  expect(await page.evaluate(() => document.getElementById("stay-picker").validate())).toBe(false);
+  expect(await read()).toEqual([true, false]);
+});
+
+test("a messages change re-projects validity without committing a draft", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("stay-picker").range = { start: "2026-09-10", end: "2026-09-15" };
+  });
+  await page.fill("#stay-start", "20/09/2026");
+  await page.locator("#stay-start").blur();
+  // The end bound holds a draft the user is still typing.
+  await page.fill("#stay-end", "2");
+  await page.evaluate(() => {
+    document.getElementById("stay-picker").messages = { rangeOrderStart: "Order!", invalidDate: "Bad!" };
+  });
+  const state = await page.evaluate(() => {
+    const start = document.getElementById("stay-start");
+    const end = document.getElementById("stay-end");
+    return {
+      start: [start.validationMessage, start.getAttribute("aria-invalid")],
+      end: [end.value, end.validationMessage, end.getAttribute("aria-invalid")],
+    };
+  });
+  expect(state.start).toEqual(["Order!", "true"]);
+  // Still a draft: translated, not committed, so not announced.
+  expect(state.end).toEqual(["2", "Bad!", null]);
 });
 
 test("typing start past end keeps both values and flags the modified bound", async ({ page }) => {

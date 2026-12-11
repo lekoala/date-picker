@@ -1,25 +1,51 @@
 import { expect, test } from "bun:test";
-import { DateRangeController, linkDateRange, normalizeRange, rangePosition } from "../../src/date-range.js";
+import {
+  displayableRange,
+  linkDateRange,
+  normalizeRange,
+  previewRange,
+  projectRange,
+  rangePosition,
+} from "../../src/date-range.js";
+
+/**
+ * Drive the pure machine the way the picker does: the fields hold the pair,
+ * the picker the active bound, and an accepted transition writes both.
+ * @param {string} [start] @param {string} [end] @param {"" | "start" | "end"} [activeEndpoint]
+ */
+function machine(start = "", end = "", activeEndpoint = "") {
+  const state = { start, end, activeEndpoint };
+  return {
+    state,
+    /** @param {string} date @param {(bound: "start" | "end") => boolean} [editable] */
+    activate(date, editable) {
+      const transition = projectRange(state, date, editable);
+      if (transition.status !== "refused") {
+        Object.assign(state, transition.range, { activeEndpoint: transition.activeEndpoint });
+      }
+      return transition;
+    },
+    get range() {
+      return { start: state.start, end: state.end };
+    },
+  };
+}
 
 test("complete ranges extend the corresponding editable bound", () => {
-  const model = new DateRangeController();
-  model.start = "2026-09-10";
-  model.end = "2026-09-15";
-  model.focus("end");
+  const model = machine("2026-09-10", "2026-09-15", "end");
   expect(model.activate("2026-09-05", (bound) => bound !== "start").status).toBe("refused");
-  expect(model.start).toBe("2026-09-10");
+  expect(model.state.start).toBe("2026-09-10");
   expect(model.activate("2026-09-05").endpoint).toBe("start");
   expect(model.activate("2026-09-20", (bound) => bound !== "end").status).toBe("refused");
-  expect(model.end).toBe("2026-09-15");
+  expect(model.state.end).toBe("2026-09-15");
   expect(model.activate("2026-09-20").endpoint).toBe("end");
   expect(model.range).toEqual({ start: "2026-09-05", end: "2026-09-20" });
 });
 
 test("a second pick after the anchor extends the range forward", () => {
-  const model = new DateRangeController();
-  model.focus("start");
+  const model = machine("", "", "start");
   expect(model.activate("2026-09-10").status).toBe("pending");
-  expect(model.activeEndpoint).toBe("end");
+  expect(model.state.activeEndpoint).toBe("end");
   const result = model.activate("2026-09-15");
   expect(result.status).toBe("complete");
   expect(result.changedEndpoints).toEqual(["end"]);
@@ -27,8 +53,7 @@ test("a second pick after the anchor extends the range forward", () => {
 });
 
 test("a second pick before the anchor is sorted instead of refused", () => {
-  const model = new DateRangeController();
-  model.focus("start");
+  const model = machine("", "", "start");
   model.activate("2026-09-10");
   const result = model.activate("2026-09-05");
   expect(result.status).toBe("complete");
@@ -39,27 +64,21 @@ test("a second pick before the anchor is sorted instead of refused", () => {
 });
 
 test("picking the anchor twice makes a one-day range", () => {
-  const model = new DateRangeController();
-  model.focus("start");
+  const model = machine("", "", "start");
   model.activate("2026-09-10");
   expect(model.activate("2026-09-10").status).toBe("complete");
   expect(model.range).toEqual({ start: "2026-09-10", end: "2026-09-10" });
 });
 
 test("a range anchored by its end is sorted from the other side too", () => {
-  const model = new DateRangeController();
-  model.end = "2026-09-15";
-  model.focus("start");
+  const model = machine("", "2026-09-15", "start");
   const result = model.activate("2026-09-20");
   expect(result.changedEndpoints).toEqual(["start", "end"]);
   expect(model.range).toEqual({ start: "2026-09-15", end: "2026-09-20" });
 });
 
 test("an existing pair keeps each bound's identity", () => {
-  const model = new DateRangeController();
-  model.start = "2026-09-10";
-  model.end = "2026-09-15";
-  model.focus("end");
+  const model = machine("2026-09-10", "2026-09-15", "end");
   // Inside the pair `end` moves; it is never allowed to pass `start` by
   // silently rewriting the other field.
   expect(model.activate("2026-09-12").range).toEqual({ start: "2026-09-10", end: "2026-09-12" });
@@ -68,68 +87,54 @@ test("an existing pair keeps each bound's identity", () => {
 });
 
 test("the sorted second pick needs both bounds editable", () => {
-  const model = new DateRangeController();
-  model.start = "2026-09-10";
-  model.focus("end");
+  const model = machine("2026-09-10", "", "end");
   expect(model.activate("2026-09-05", (bound) => bound !== "start").status).toBe("refused");
   expect(model.range).toEqual({ start: "2026-09-10", end: "" });
 });
 
-test("project describes a transition without applying it", () => {
-  const model = new DateRangeController();
-  model.start = "2026-09-10";
-  model.focus("end");
-  const projected = model.project("2026-09-05");
+test("an uneditable next bound closes the workflow instead of targeting it", () => {
+  const result = projectRange(
+    { start: "", end: "", activeEndpoint: "start" },
+    "2026-09-10",
+    (b) => b !== "end",
+  );
+  expect(result).toMatchObject({ status: "pending", close: true, activeEndpoint: "start" });
+});
+
+test("projectRange describes a transition and never mutates its state", () => {
+  const state = { start: "2026-09-10", end: "", activeEndpoint: /** @type {const} */ ("end") };
+  const projected = projectRange(state, "2026-09-05");
   expect(projected.range).toEqual({ start: "2026-09-05", end: "2026-09-10" });
-  expect(model.range).toEqual({ start: "2026-09-10", end: "" });
+  expect(state).toEqual({ start: "2026-09-10", end: "", activeEndpoint: "end" });
+  expect(() => projectRange(state, "nope")).toThrow();
 });
 
 test("previewRange projects the same rules as a pick", () => {
-  const model = new DateRangeController();
-  model.start = "2026-09-10";
-  model.focus("end");
-  expect(model.previewRange("2026-09-15")).toEqual({ start: "2026-09-10", end: "2026-09-15" });
-  expect(model.previewRange("2026-09-05")).toEqual({ start: "2026-09-05", end: "2026-09-10" });
-  expect(model.previewRange("2026-09-10")).toEqual({ start: "2026-09-10", end: "2026-09-10" });
-  expect(model.previewRange("nope")).toBeNull();
-  expect(model.range).toEqual({ start: "2026-09-10", end: "" });
+  const state = { start: "2026-09-10", end: "", activeEndpoint: /** @type {const} */ ("end") };
+  expect(previewRange(state, "2026-09-15")).toEqual({ start: "2026-09-10", end: "2026-09-15" });
+  expect(previewRange(state, "2026-09-05")).toEqual({ start: "2026-09-05", end: "2026-09-10" });
+  expect(previewRange(state, "2026-09-10")).toEqual({ start: "2026-09-10", end: "2026-09-10" });
+  expect(previewRange(state, "nope")).toBeNull();
 });
 
 test("previewRange stays silent without a selection in progress", () => {
-  const empty = new DateRangeController();
-  empty.focus("start");
-  expect(empty.previewRange("2026-09-10")).toBeNull();
-  const complete = new DateRangeController();
-  complete.start = "2026-09-10";
-  complete.end = "2026-09-15";
-  complete.focus("end");
-  expect(complete.previewRange("2026-09-20")).toBeNull();
+  expect(previewRange({ start: "", end: "", activeEndpoint: "start" }, "2026-09-10")).toBeNull();
+  expect(
+    previewRange({ start: "2026-09-10", end: "2026-09-15", activeEndpoint: "end" }, "2026-09-20"),
+  ).toBeNull();
 });
 
-test("setBound and setPair are the controller's write paths", () => {
-  const model = new DateRangeController();
-  expect(model.setBound("start", "2026-09-10")).toBe(true);
-  expect(model.setBound("start", "2026-09-10")).toBe(false);
-  expect(model.setBound("end", "2026-09-15")).toBe(true);
-  expect(model.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
-  // A typed pair may be temporarily inverted: setPair does not normalize it away.
-  expect(model.setPair({ start: "2026-09-20", end: "2026-09-15" })).toBe(true);
-  expect(model.range).toEqual({ start: "2026-09-20", end: "2026-09-15" });
-  expect(model.setPair({ start: "2026-09-20", end: "2026-09-15" })).toBe(false);
-  expect(() => model.setBound("start", "nope")).toThrow();
-  expect(() => model.setPair({ start: "2026-09-20", end: "nope" })).toThrow();
-});
-
-test("displayableRange hides inverted and start-less pairs without touching state", () => {
-  const model = new DateRangeController();
-  expect(model.displayableRange).toEqual({ start: "", end: "" });
-  model.setPair({ start: "2026-09-20", end: "2026-09-15" });
-  expect(model.displayableRange).toEqual({ start: "2026-09-20", end: "" });
-  expect(model.range).toEqual({ start: "2026-09-20", end: "2026-09-15" });
-  model.setPair({ start: "", end: "2026-09-15" });
-  expect(model.displayableRange).toEqual({ start: "", end: "" });
-  model.setPair({ start: "2026-09-10", end: "2026-09-15" });
-  expect(model.displayableRange).toEqual({ start: "2026-09-10", end: "2026-09-15" });
+test("displayableRange hides inverted and start-less pairs", () => {
+  expect(displayableRange({ start: "", end: "" })).toEqual({ start: "", end: "" });
+  expect(displayableRange({ start: "2026-09-20", end: "2026-09-15" })).toEqual({
+    start: "2026-09-20",
+    end: "",
+  });
+  expect(displayableRange({ start: "", end: "2026-09-15" })).toEqual({ start: "", end: "" });
+  expect(displayableRange({ start: "2026-09-10", end: "2026-09-15" })).toEqual({
+    start: "2026-09-10",
+    end: "2026-09-15",
+  });
 });
 
 test("linkDateRange owns the induced bounds and cleanup restores the captured bases", () => {

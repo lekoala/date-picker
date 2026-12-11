@@ -177,7 +177,7 @@ The popup remains in authored DOM, preserving inherited locale/theme/density con
 
 Two product shapes cover the range cases, and both keep range rules outside the classes:
 
-`<date-picker range>` shares **one** calendar surface between two editable fields. Each input is owned by a `DateFieldController` (parsing, hidden ISO, commit/stale protection); the pair is driven by `DateRangeController` in `date-range.js`, which owns the active-endpoint transitions and the start/end state. The shell owns one calendar trigger per bound (each inserted after its own field, both pointing at the same popup) and switches the active endpoint without closing it. `DatePickerElement` remains a shell: it coordinates DOM/popup/focus only. `value` is unavailable in range mode and `range` is the atomic pair API; inverted or incomplete business ranges are never forwarded to `highlightedRange`, which stays presentation-only.
+`<date-picker range>` shares **one** calendar surface between two editable fields. Each input is owned by a `DateFieldController`, in single and range mode alike: parsing, hidden ISO, commit, its own calendar trigger (inserted right after it), the combobox ARIA and the attributes the enhancement generated, and the teardown back to a native field. The fields are the only authority for the pair; the picker keeps only the active endpoint, and the pure machine in `date-range.js` (`projectRange()`, shared by activation and preview) decides each transition from that state. The active endpoint is also the bound a reopening without an explicit endpoint resumes on. The shell switches the active endpoint without closing the shared popup. `DatePickerElement` remains a shell: it coordinates DOM/popup/focus only. `value` is unavailable in range mode and `range` is the atomic pair API; only a displayable range reaches `highlightedRange`, which stays presentation-only: an ordered pair, or the start alone while the range is in progress or inverted (`displayableRange()`).
 
 `linkDateRange(start, end)` keeps the external relationship for two visually separate pickers:
 
@@ -198,14 +198,17 @@ Expected homes:
 - locale parsing/formatting → `intl.js`;
 - locale entry mask (pure digit/caret projection) → `date-mask.js`;
 - state transitions → `calendar-model.js`;
+- what a day cell shows (attributes, accessible name) → `day-view.js`;
 - payload normalization/fetch adapter → `source.js`;
 - start/end relationship → `date-range.js`.
+
+Rendering has one projection path. The calendar builds its skeleton once (live heading, header controls, table) and owns it for its whole life (§11.3): it is never checked or repaired. `render()` resolves every visible day's state, calls `renderDay`, then paints; a value, focus, band or preview change only paints, reusing those states. Painting applies the pure `dayView(date, state, context)` to every cell and writes only the attributes that changed, so a repeated preview writes nothing. Day cells are rebuilt only when the grid's rows change (another month, week count or week-number column): a cell keeps its date for life, so a keyboard move to another month focuses a new cell and is announced, while header controls keep their focus across every render.
 
 Do not add a plugin system to solve a one-off rendering need.
 
 ## 11. Contract: commits, events, supported usage
 
-This section is the contract audits are judged against. It is deliberately small. Anything not listed as supported carries no guarantee: a defect that needs it is answered by "do not do that" or "disconnect and reconnect", not by a new guard.
+This section is the contract audits are judged against. It applies the component principles listed in `AGENTS.md` (closed contract, synchronous mutations, pure projections, stable DOM, final notifications). It is deliberately small. Anything not listed as supported carries no guarantee: a defect that needs it is answered by "do not do that" or "disconnect and reconnect", not by a new guard.
 
 ### 11.1 Commits are synchronous
 
@@ -328,7 +331,7 @@ Disconnect is teardown. It guarantees a working native field, not a restoration 
 - what the component added at connect is removed (`role`, the `aria-*` it set, a generated `placeholder`, `inputmode` or `maxlength`), and the authored `aria-describedby` is restored;
 - custom validity and `aria-invalid` are cleared, so a component error never blocks the native form.
 
-While enhanced, the picker owns custom validity and `aria-invalid` on its date inputs: each commit and revalidation overwrites them. Application rules about which dates are acceptable belong in `isDateDisabled`, `dateState` or the source, which report through `unavailableDate`. Ownership starts at connect: an `aria-invalid` present in the HTML is replaced by the picker's own state.
+While enhanced, the picker owns custom validity and `aria-invalid` on its date inputs: each commit and revalidation overwrites them. One projection per field writes them (`DateFieldController.project()`), from error codes rather than translated messages: the field's own error first (draft, pending, availability), then the range order error, which only a clean field shows and which is blamed on the bound modified last. A messages change re-projects the codes; it commits and revalidates nothing. Application rules about which dates are acceptable belong in `isDateDisabled`, `dateState` or the source, which report through `unavailableDate`. Ownership starts at connect: an `aria-invalid` present in the HTML is replaced by the picker's own state.
 
 Changes made to those attributes while enhanced or detached are not tracked.
 
@@ -340,8 +343,9 @@ Name the authority before touching sync code; everything else is a projection re
 
 | State | Authority | Projections |
 |---|---|---|
-| single value | `DatePickerElement._value` | field canonical, hidden ISO, formatted text, `calendar.value`, `value` attribute |
-| range value | `DateRangeController.start/end` | each field canonical, hidden ISO, texts, `calendar.highlightedRange` (only when displayable) |
+| single value | the field's canonical value (`DateFieldController.canonical`); the reflected `value` attribute before connection and while detached | hidden ISO, formatted text, `calendar.value`, `value` attribute, `valuechange` |
+| range value | each bound field's canonical value | hidden ISOs, texts, `range`, `rangechange`, `calendar.highlightedRange` (only when displayable) |
+| range workflow | the picker's active endpoint | transitions and previews, both read through `projectRange()` |
 | calendar view | `CalendarModel` | DOM |
 | availability | the calendar's source cache, written only by loads | resolved date state, validity |
 | draft | input text | re-read at commit; one status `clean \| editing \| pending \| invalid` (§11.1) |

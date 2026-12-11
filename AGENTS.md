@@ -8,6 +8,19 @@ A plain editable date field remains preferable for simple forms. This package is
 
 It does **not** become a scheduler.
 
+## Component principles
+
+The common convention of these components (shared with `@lekoala/combobox`): **closed contract, synchronous mutations, pure projections, stable DOM, final notifications.** Each principle is a nameable invariant for audits; the sections below and `docs/ARCHITECTURE.md` §11 apply them to this repo.
+
+1. **Closed mutation contract.** State changes only through documented properties, attributes, methods, user interaction and native form semantics. Anything else is unsupported: it is not observed, reconciled or repaired (DOM ownership, §11.3).
+2. **Synchronous commits.** A value is decided and applied in one synchronous step, never across an `await` (§11.1).
+3. **Async data, not async mutations.** Loading data is the only asynchronous work. A load writes data, never a value; when it ends, the current state is re-evaluated and no operation captured before it resumes (Async state).
+4. **Single authority.** Each piece of state has one owner; everything else is a projection recomputed from it, never merged back into it. Name the authority before touching sync code, and remove a copy rather than synchronize it (§11.5).
+5. **Pure projections.** Decisions are pure functions of the current state (`projectRange`, `dayView`, the field's validity projection). Rendering reflects a decision, it never takes one, and one rule serves every path that needs it (activation and preview, button state and navigation).
+6. **Stable DOM.** Generated DOM is built once and updated in place, writing only what changed; a node is replaced only when its identity changes (a grid cell lives as long as its date). Each attribute has one writer.
+7. **Notify last.** A request event (`dateactivate`) comes before the decision and can only be cancelled. A notification is dispatched once state, DOM, validity and popup are final, and nothing from that operation runs after it, so a listener's write is the last word (§11.2).
+8. **Explicit ownership.** The component owns what it generates and what it documents (custom validity on enhanced inputs), from connect to disconnect; the author owns the rest. Disconnect is teardown to a working native field, and reconnect is a new session built from the live DOM (§11.4).
+
 ## Non-negotiable model
 
 Never merge these concepts:
@@ -48,9 +61,10 @@ Keep pure logic out of custom element classes:
 - `intl.js` — formatting/parsing;
 - `date-mask.js` — locale entry mask (pure digit/caret projection);
 - `calendar-model.js` — state transitions;
+- `day-view.js` — pure day-cell projection (`dayView`: attributes and accessible name);
 - `source.js` — source normalization/fetch adapter;
 - `date-range.js` — cross-picker relationship + range state machine;
-- `date-field.js` — single editable field ownership (input, hidden ISO, text commit);
+- `date-field.js` — one date field's whole enhancement (input, hidden ISO, trigger, generated attributes, text commit, teardown);
 - `date-calendar.js` — DOM/grid interaction;
 - `date-picker.js` — input/popup composition.
 
@@ -76,14 +90,11 @@ Do not allow custom rendering to replace grid cells.
 
 ## State authority and lifecycle
 
-The contract — synchronous commits, events, supported usage, teardown and state authorities — lives in `docs/ARCHITECTURE.md` §11. Read it before touching sync, async or teardown code. The invariants:
+The contract — synchronous commits, events, supported usage, teardown and state authorities — lives in `docs/ARCHITECTURE.md` §11. Read it before touching sync, async or teardown code. Beyond the principles above:
 
-- Name the authority before touching sync code. Derived state is recomputed from it, never merged back into it (§11.5).
-- Commits are synchronous: a value is decided and applied in one step, never across an `await` (§11.1).
+- The authorities are listed in §11.5: a date field's canonical value (single value and each range bound), the picker's active endpoint, `CalendarModel`, the source cache.
 - Structure, `name` and `form` are read at connect. `disabled`, `readonly`, fieldset, reset and `defaultValue` are followed because they are the browser contract. Everything else is public API or unsupported (§11.3).
-- A request event (`dateactivate`) can only be cancelled; a notification is dispatched once the operation is final, and nothing from that operation runs after it (§11.2).
 - An application-provided initial value is not a component-generated default (`DateFieldController.adoptDefault()`).
-- Disconnect is teardown to a working native field; reconnect is a new session built from the live DOM (§11.4).
 
 ## DOM ownership
 
@@ -151,7 +162,7 @@ Respect effective native state, not the raw property:
 
 Two product shapes cover the range cases:
 
-- `date-picker[range]` with `[data-range-start]`/`[data-range-end]` inputs shares ONE calendar surface. Each input is wrapped by a `DateFieldController` and the pair is driven by the `DateRangeController` in `date-range.js`. `DatePickerElement` stays a shell: range rules live in the controllers, not as `rangeStart`/`rangeEnd` branches in the class. `value` stays undefined/throws in range mode; `range` is the atomic API and the calendar shows only a displayable (ordered) range via `highlightedRange`.
+- `date-picker[range]` with `[data-range-start]`/`[data-range-end]` inputs shares ONE calendar surface. Each input is wrapped by a `DateFieldController`, which holds its bound's value (the only authority for the pair); the transitions are the pure `projectRange()` in `date-range.js`, shared by activation and preview. `DatePickerElement` stays a shell: range rules live in `date-range.js` and the field controllers, not as `rangeStart`/`rangeEnd` branches in the class. `value` stays undefined/throws in range mode; `range` is the atomic API and the calendar shows only a displayable (ordered) range via `highlightedRange`.
 - `linkDateRange(start, end)` keeps the external relationship for two independent pickers (U5).
 
 ## Language

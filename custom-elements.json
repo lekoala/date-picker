@@ -171,7 +171,8 @@
             },
             {
               "kind": "method",
-              "name": "render"
+              "name": "render",
+              "description": "Full projection: re-resolve every visible day's state (`dateState`, `isDateDisabled`, source), call `renderDay`, then paint. Lighter updates (value, focus, band) only paint, reusing the resolved states."
             }
           ],
           "events": [

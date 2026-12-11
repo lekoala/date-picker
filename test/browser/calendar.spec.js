@@ -13,6 +13,41 @@ test("fixed weeks is presentation while the inline calendar keeps one roving tab
   await expect(page.locator("#inline")).toHaveAttribute("value", "2026-09-10");
 });
 
+test("a form reset keeps a standalone calendar's header on the displayed month", async ({ page }) => {
+  const header = await page.evaluate(() => {
+    const form = document.createElement("form");
+    const calendar = document.createElement("date-calendar");
+    calendar.setAttribute("display", "2026-09");
+    form.append(calendar);
+    document.body.append(form);
+    calendar.display = "2026-11";
+    form.reset();
+    return {
+      month: calendar.querySelector(".dp-month-select").value,
+      year: calendar.querySelector(".dp-year-input").value,
+      display: calendar.display,
+    };
+  });
+  // Reset restores the controls' native defaults, which follow the display.
+  expect(header).toEqual({ month: "11", year: "2026", display: "2026-11" });
+});
+
+test("a same-month value change repaints without calling renderDay again", async ({ page }) => {
+  const calls = await page.evaluate(() => {
+    const picker = document.getElementById("simple-picker");
+    let count = 0;
+    picker.renderDay = () => {
+      count += 1;
+      return null;
+    };
+    const rendered = count;
+    picker.value = "2026-09-20";
+    return { rendered: rendered > 0, afterValue: count - rendered };
+  });
+  // The resolved day states do not depend on the value.
+  expect(calls).toEqual({ rendered: true, afterValue: 0 });
+});
+
 test("first-day=7 aligns the grid exactly like first-day=0", async ({ page }) => {
   const layout = await page.evaluate(() => {
     const make = (attr) => {
@@ -959,6 +994,43 @@ test("a live preview rewrites day labels even when the band is unchanged", async
   expect(labels.committed).toContain("Range start");
   expect(labels.preview).not.toContain("Range start");
   expect(labels.cleared).toContain("Range start");
+});
+
+test("cells live as long as their month; the header lives as long as the calendar", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.display = "2026-09";
+    document.body.append(calendar);
+    const cell = () => calendar.querySelector('[data-date="2026-09-10"]');
+    const first = cell();
+    const header = [...calendar.querySelectorAll(".dp-calendar-header > *")];
+    calendar.value = "2026-09-10";
+    calendar.focusedDate = "2026-09-12";
+    calendar.highlightedRange = { start: "2026-09-10", end: "2026-09-12" };
+    calendar.render(false);
+    const sameMonth = cell() === first;
+    const roving = [...calendar.querySelectorAll('.dp-day[tabindex="0"]')].map((day) => day.dataset.date);
+    calendar.nextMonth();
+    calendar.previousMonth();
+    return {
+      sameMonth,
+      roving,
+      selected: first.getAttribute("aria-selected"),
+      newMonth: cell() !== first,
+      header: [...calendar.querySelectorAll(".dp-calendar-header > *")].every(
+        (node, i) => node === header[i],
+      ),
+    };
+  });
+  // Value, focus, band and re-render patch the same cells; another month
+  // gets new cells, so a keyboard move there focuses a new node.
+  expect(result).toEqual({
+    sameMonth: true,
+    roving: ["2026-09-12"],
+    selected: "true",
+    newMonth: true,
+    header: true,
+  });
 });
 
 test("range previews reuse rendered state while explicit renders and activation read fresh state", async ({
