@@ -695,3 +695,171 @@ test("#25 the picker owns aria-invalid from connect", async ({ page }) => {
   // A valid value: the authored marker is replaced by the picker's own state.
   expect(state).toEqual({ ariaInvalid: null, valid: true });
 });
+
+/** Install an input outside every picker, a target for listener focus moves. */
+const addOutside = (page) =>
+  page.evaluate(() => {
+    const outside = document.createElement("input");
+    outside.id = "outside";
+    document.body.append(outside);
+  });
+
+const activeId = (page) =>
+  page.evaluate(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return document.activeElement?.id || document.activeElement?.localName;
+  });
+
+test("#26 a single pick notifies once the popup is closed; a listener's focus move is kept", async ({
+  page,
+}) => {
+  await addOutside(page);
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.calendar.display = "2026-09";
+    window.__log = [];
+    picker.addEventListener("valuechange", () => {
+      window.__log.push(["valuechange", picker.open]);
+      document.getElementById("outside").focus();
+    });
+    picker.addEventListener("close", () => window.__log.push(["close", picker.value]));
+    picker.show();
+  });
+  await page.click('#life-single .dp-day[data-date="2026-09-20"]');
+  expect(await activeId(page)).toBe("outside");
+  // The operation is final before anyone hears about it: closed, valued.
+  // The popup's change is announced first, then the value's.
+  expect(await page.evaluate(() => window.__log)).toEqual([
+    ["close", "2026-09-20"],
+    ["valuechange", false],
+  ]);
+});
+
+test("#27 a single pick listener can reopen the popup", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.calendar.display = "2026-09";
+    picker.show();
+    window.__log = [];
+    for (const type of ["open", "close"]) picker.addEventListener(type, () => window.__log.push(type));
+    picker.addEventListener("valuechange", () => picker.show(), { once: true });
+  });
+  await page.click('#life-single .dp-day[data-date="2026-09-20"]');
+  const state = await page.evaluate(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const picker = document.getElementById("life-single");
+    return {
+      open: picker.open,
+      value: picker.value,
+      focusInPanel: Boolean(document.activeElement?.closest(".dp-picker-panel")),
+      log: window.__log,
+    };
+  });
+  // The pick's `close` comes before the listener's `open`: the sequence ends
+  // in the state the picker is in.
+  expect(state).toEqual({ open: true, value: "2026-09-20", focusInPanel: true, log: ["close", "open"] });
+});
+
+test("#28 a range pick notifies with the popup in its final state", async ({ page }) => {
+  await addOutside(page);
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    picker.range = { start: "", end: "" };
+    window.__log = [];
+    picker.addEventListener("rangechange", (event) => {
+      window.__log.push([event.detail.start, event.detail.end, picker.open]);
+      if (event.detail.end) document.getElementById("outside").focus();
+    });
+    picker.addEventListener("close", () => window.__log.push("close"));
+    picker.show({ endpoint: "start" });
+    // An empty range opens on today's month.
+    picker.calendar.display = "2026-09";
+  });
+  // The first pick keeps the popup open for the end; the second completes it.
+  await page.click('#life-range .dp-day[data-date="2026-09-12"]');
+  await page.click('#life-range .dp-day[data-date="2026-09-18"]');
+  expect(await activeId(page)).toBe("outside");
+  expect(await page.evaluate(() => window.__log)).toEqual([
+    ["2026-09-12", "", true],
+    "close",
+    ["2026-09-12", "2026-09-18", false],
+  ]);
+});
+
+test("#29 a typed range commit reports its order error before notifying", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    const end = document.getElementById("life-end");
+    picker.range = { start: "2026-09-10", end: "2026-09-15" };
+    let seen = null;
+    picker.addEventListener("rangechange", () => {
+      seen = { valid: end.checkValidity(), message: end.validationMessage };
+    });
+    end.value = "2026-09-05";
+    end.dispatchEvent(new Event("input", { bubbles: true }));
+    end.dispatchEvent(new Event("change", { bubbles: true }));
+    return { seen, expected: picker.messages.rangeOrderEnd };
+  });
+  expect(state.seen).toEqual({ valid: false, message: state.expected });
+});
+
+test("#30 a close listener's value write is the last valuechange", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.calendar.display = "2026-09";
+    window.__values = [];
+    picker.addEventListener("valuechange", (event) => window.__values.push(event.detail.value));
+    picker.addEventListener(
+      "close",
+      () => {
+        picker.value = "2026-09-21";
+      },
+      { once: true },
+    );
+    picker.show();
+  });
+  await page.click('#life-single .dp-day[data-date="2026-09-20"]');
+  const state = await page.evaluate(() => ({
+    values: window.__values,
+    value: document.getElementById("life-single").value,
+  }));
+  // The pick's notification is superseded by the listener's write: never
+  // dispatched after it.
+  expect(state.value).toBe("2026-09-21");
+  expect(state.values).toEqual(["2026-09-21"]);
+});
+
+test("#31 a close listener's range write is the last rangechange", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    picker.range = { start: "", end: "" };
+    window.__ranges = [];
+    picker.addEventListener("rangechange", (event) =>
+      window.__ranges.push([event.detail.start, event.detail.end]),
+    );
+    picker.show({ endpoint: "start" });
+    picker.calendar.display = "2026-09";
+  });
+  await page.click('#life-range .dp-day[data-date="2026-09-12"]');
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    picker.addEventListener(
+      "close",
+      () => {
+        picker.range = { start: "2026-09-01", end: "2026-09-02" };
+      },
+      { once: true },
+    );
+  });
+  await page.click('#life-range .dp-day[data-date="2026-09-18"]');
+  const state = await page.evaluate(() => ({
+    ranges: window.__ranges,
+    range: document.getElementById("life-range").range,
+  }));
+  expect(state.range).toEqual({ start: "2026-09-01", end: "2026-09-02" });
+  expect(state.ranges.at(-1)).toEqual(["2026-09-01", "2026-09-02"]);
+  expect(state.ranges).toEqual([
+    ["2026-09-12", ""],
+    ["2026-09-01", "2026-09-02"],
+  ]);
+});

@@ -94,6 +94,10 @@ export class DatePickerElement extends HTMLElement {
     this._stopTracking = null;
     this._open = false;
     this._suppressFocusOpen = false;
+    /** Notifications of the running operation, dispatched once it is final (§11.2). @type {[EventTarget, Event][] | null} */
+    this._notifications = null;
+    /** Current deferred focus request; a newer request or an opening replaces it. @type {object | null} */
+    this._focusRequest = null;
     /** @type {typeof import("./messages.js").DEFAULT_MESSAGES | null} */
     this._messages = null;
     /** @type {Partial<import("./control-classes.js").ControlClasses> | null} */
@@ -844,9 +848,13 @@ export class DatePickerElement extends HTMLElement {
     // too: it is the same activation path.
     calendar._activationHost = (date) => {
       if (!this._input || !isEditable(this._input)) return;
-      this._setValue(date, { emit: true, format: true });
-      this.hide(false);
-      this._restoreFocus();
+      // Close first: `close` is queued before `valuechange`, so a listener
+      // that reopens the popup is never followed by a stale `close`.
+      this._operate(() => {
+        this.hide(false);
+        this._setValue(date, { emit: true, format: true });
+        this._restoreFocus();
+      });
     };
     this._bindRevalidation(calendar, signal);
     this._bindPopup(signal, input.form, () => this._restoreDefault());
@@ -908,11 +916,13 @@ export class DatePickerElement extends HTMLElement {
         );
         return;
       }
-      this._applyRangeTransition(result);
-      if (result.close || result.status === "complete") {
-        this.hide(false);
-        this._focusField(result.endpoint);
-      }
+      // Close first, as in single mode: `close` precedes `rangechange`.
+      const close = result.close || result.status === "complete";
+      this._operate(() => {
+        if (close) this.hide(false);
+        this._applyRangeTransition(result);
+        if (close) this._focusField(result.endpoint);
+      });
     };
     // Preview seams. Hover and keyboard only supply a candidate date; the range
     // machine decides what that candidate would produce.
@@ -1051,8 +1061,8 @@ export class DatePickerElement extends HTMLElement {
     if (!moved.length) return;
     this._emitRangeChange();
     for (const field of moved) {
-      field.input.dispatchEvent(new Event("input", { bubbles: true }));
-      field.input.dispatchEvent(new Event("change", { bubbles: true }));
+      this._notify(field.input, new Event("input", { bubbles: true }));
+      this._notify(field.input, new Event("change", { bubbles: true }));
     }
   }
 
@@ -1262,11 +1272,11 @@ export class DatePickerElement extends HTMLElement {
     }
     this._refreshButtonLabel();
     if (previous !== this._value) {
-      this.dispatchEvent(new CustomEvent("valuechange", { detail: { value: this._value }, bubbles: true }));
+      this._notify(this, new CustomEvent("valuechange", { detail: { value: this._value }, bubbles: true }));
       if (options.emit && this._field) {
         const input = this._field.input;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true }));
+        this._notify(input, new Event("input", { bubbles: true }));
+        this._notify(input, new Event("change", { bubbles: true }));
       }
     }
   }
@@ -1412,13 +1422,16 @@ export class DatePickerElement extends HTMLElement {
     if (changed) {
       this._syncHighlight();
       this._refreshRangeButtonLabel();
+    }
+    // Validity is part of the result: settle it before notifying.
+    this._revalidateRange(which);
+    if (changed) {
       this._emitRangeChange();
       if (options.emit) {
-        field.input.dispatchEvent(new Event("input", { bubbles: true }));
-        field.input.dispatchEvent(new Event("change", { bubbles: true }));
+        this._notify(field.input, new Event("input", { bubbles: true }));
+        this._notify(field.input, new Event("change", { bubbles: true }));
       }
     }
-    this._revalidateRange(which);
     return changed;
   }
 
@@ -1443,7 +1456,7 @@ export class DatePickerElement extends HTMLElement {
 
   _emitRangeChange() {
     if (!this._range) return;
-    this.dispatchEvent(new CustomEvent("rangechange", { detail: { ...this._range.range }, bubbles: true }));
+    this._notify(this, new CustomEvent("rangechange", { detail: { ...this._range.range }, bubbles: true }));
   }
 
   /** Displayable projection of the business range. An inverted or start-less
@@ -1529,6 +1542,51 @@ export class DatePickerElement extends HTMLElement {
     this._timeOrderOwned.clear();
   }
 
+  /**
+   * Run one operation (§11.2): every state change and projection inside
+   * `work` happens first, then its notifications are dispatched in order.
+   * Nothing from the operation runs after them, so a listener's write is the
+   * last word: a queued notification that carries a value no longer current
+   * (a listener assigned another one, and notified it) is dropped. A nested
+   * call joins the running operation.
+   * @param {() => void} work
+   */
+  _operate(work) {
+    if (this._notifications) {
+      work();
+      return;
+    }
+    /** @type {[EventTarget, Event][]} */
+    const queue = [];
+    this._notifications = queue;
+    try {
+      work();
+    } finally {
+      this._notifications = null;
+    }
+    for (const [target, event] of queue) if (this._isCurrent(event)) target.dispatchEvent(event);
+  }
+
+  /** Whether a queued notification still describes the current state. Only
+   * `valuechange`/`rangechange` carry a value; `input`/`change` listeners read
+   * the field itself. @param {Event} event */
+  _isCurrent(event) {
+    if (!(event instanceof CustomEvent)) return true;
+    if (event.type === "valuechange") return event.detail.value === this._value;
+    if (event.type === "rangechange") {
+      const range = this._range?.range;
+      return Boolean(range && range.start === event.detail.start && range.end === event.detail.end);
+    }
+    return true;
+  }
+
+  /** Dispatch a notification now, or after the running operation.
+   * @param {EventTarget} target @param {Event} event */
+  _notify(target, event) {
+    if (this._notifications) this._notifications.push([target, event]);
+    else target.dispatchEvent(event);
+  }
+
   /** Run a timer only while the connection that scheduled it remains active.
    * @param {() => void} callback */
   _defer(callback) {
@@ -1571,28 +1629,39 @@ export class DatePickerElement extends HTMLElement {
   _focusField(which) {
     const index = which === "end" ? 1 : 0;
     const input = this._fields?.[index]?.input;
-    if (!input) return;
-    this._suppressFocusOpen = true;
-    this._defer(() => {
-      input.focus();
-      this._suppressFocusOpen = false;
-    });
+    if (input) this._deferFocus(input);
   }
 
-  /**
-   * Restore focus to the control that opened the popover (single mode). focus()
-   * must not run synchronously from a keydown handler (Chromium drops focus
-   * changes there) and must not re-open the popover under the default
-   * open-on-focus. Deferring keeps _suppressFocusOpen active for the call.
-   */
+  /** Restore focus to the control that opened the popover (single mode). */
   _restoreFocus() {
     const target = this._returnFocus;
     this._returnFocus = null;
     if (!(target instanceof HTMLElement) || !target.isConnected || target.matches(":disabled")) return;
+    this._deferFocus(target);
+  }
+
+  /**
+   * Move focus once the operation is over. focus() must not run synchronously
+   * from a keydown handler (Chromium drops focus changes there) and must not
+   * re-open the popover under the default open-on-focus, so it is deferred
+   * with _suppressFocusOpen active. Being deferred, it runs after the
+   * operation's notifications, so it yields to them (§11.2): a newer request
+   * or an opening replaces it, and a focus the application moved outside the
+   * popup (a listener advancing to the next field) is kept. Only a focus
+   * still in the closed popup, or lost to `<body>`, is restored.
+   * @param {HTMLElement} target
+   */
+  _deferFocus(target) {
+    const request = {};
+    this._focusRequest = request;
     this._suppressFocusOpen = true;
     this._defer(() => {
-      target.focus();
-      this._suppressFocusOpen = false;
+      const current = this._focusRequest === request;
+      if (current) this._focusRequest = null;
+      const active = this.ownerDocument.activeElement;
+      const lost = !active || active === this.ownerDocument.body || Boolean(this._panel?.contains(active));
+      if (current && lost) target.focus();
+      if (!this._focusRequest) this._suppressFocusOpen = false;
     });
   }
 
@@ -1694,6 +1763,8 @@ export class DatePickerElement extends HTMLElement {
     }
     panel.showPopover();
     this._open = true;
+    // An opening supersedes a focus restore still pending from a close.
+    this._focusRequest = null;
     this._setExpanded(true);
     // Freeze the explicitly configured coordinate space once per opening: a
     // change made while open takes effect on the next opening, never the
@@ -1718,7 +1789,7 @@ export class DatePickerElement extends HTMLElement {
       const session = this._session;
       if (session) queueMicrotask(guard(session.signal, () => calendar.focusGrid()));
     }
-    this.dispatchEvent(new Event("open", { bubbles: true }));
+    this._notify(this, new Event("open", { bubbles: true }));
   }
 
   /** @param {boolean} expanded */
@@ -1752,7 +1823,7 @@ export class DatePickerElement extends HTMLElement {
         this._restoreFocus();
       }
     }
-    this.dispatchEvent(new Event("close", { bubbles: true }));
+    this._notify(this, new Event("close", { bubbles: true }));
   }
 
   /** The bound to restore focus to after closing a range popup: the active
