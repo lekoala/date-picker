@@ -52,6 +52,9 @@ export type RangeTransition = {
      */
     close?: boolean;
 };
+export type RangeState = DateRange & {
+    activeEndpoint: "" | "start" | "end";
+};
 /**
  * @typedef {object} RangeTransition
  * @property {"pending" | "complete" | "refused"} status
@@ -62,9 +65,15 @@ export type RangeTransition = {
  * @property {boolean} [close] the workflow cannot continue in the popup
  */
 /**
- * Pure two-bound state machine for the shared-calendar range picker. Covers
- * start/end state and the active-endpoint transition rules; it knows nothing
- * about DOM, popups or async availability.
+ * @typedef {DateRange & {activeEndpoint: "" | "start" | "end"}} RangeState
+ * The pair, read from the fields that hold it, and the bound the next pick
+ * targets.
+ */
+/**
+ * Pure two-bound state machine for the shared-calendar range picker: the
+ * active-endpoint transition rules over a `RangeState` it never stores. The
+ * fields are the only authority for the pair; this knows nothing about DOM,
+ * popups or async availability.
  *
  * Interaction contract:
  * - opening through a field targets that bound;
@@ -78,89 +87,47 @@ export type RangeTransition = {
  * - activating through `start` commits `start`, moves the active endpoint to
  *   `end` and leaves the popup open for the second selection.
  *
- * Each rule exists once, as a `project()` projection; `activate()` only
- * applies one. Keyboard and pointer previews read the same projection, so a
- * second copy of the interaction rules cannot drift into the DOM layer.
+ * Each rule exists once, in `projectRange()`: the picker applies its result
+ * to the fields, and keyboard and pointer previews read the same projection,
+ * so a second copy of the interaction rules cannot drift into the DOM layer.
  *
  * Text entry is deliberately outside this machine: a typed pair may be
  * temporarily inverted and report a validation error. It is the coordinator's
  * job to forward only a displayable range to `calendar.highlightedRange`.
+ *
+ * `editable(bound)` reports whether a bound can receive a user pick. It
+ * guards every commit and the `start -> end` transition: when the next bound
+ * is uneditable the returned transition carries `close: true` instead of
+ * leaving the popup targeting a bound that can never change. `status:
+ * "complete"` stays reserved for an actually ordered pair.
+ * @param {RangeState} state
+ * @param {string} date
+ * @param {(bound: "start" | "end") => boolean} [editable]
+ * @returns {RangeTransition}
  */
-export declare class DateRangeController {
-    /** @type {"" | "start" | "end"} */
-    activeEndpoint: "" | "start" | "end";
-    start: string;
-    end: string;
-    constructor();
-    /** @returns {DateRange} */
-    get range(): DateRange;
-    /**
-     * The only projection allowed to paint a band: an ordered pair, or a
-     * start-only pair when the business range is inverted or start-less.
-     * Reading it never mutates the pair.
-     * @returns {DateRange}
-     */
-    get displayableRange(): DateRange;
-    /**
-     * Write one bound (typed entry, reset, programmatic assignment). Returns
-     * whether the bound actually moved. The pair is stored exactly as given:
-     * a typed pair may be temporarily inverted, so this never reorders or
-     * normalizes — `normalizeRange()` stays the public-assignment contract.
-     * @param {"start" | "end"} which @param {string} value @returns {boolean}
-     */
-    setBound(which: "start" | "end", value: string): boolean;
-    /**
-     * Write the whole pair atomically (a typed pair may be temporarily
-     * inverted; see `setBound`). Returns whether either bound moved.
-     * @param {{start?:string, end?:string}} pair @returns {boolean}
-     */
-    setPair(pair: {
-        start?: string;
-        end?: string;
-    }): boolean;
-    /** Whether both bounds exist and are ordered (start <= end). */
-    get complete(): boolean;
-    /** @param {"" | "start" | "end"} endpoint */
-    focus(endpoint: "" | "start" | "end"): void;
-    /** @param {"start" | "end"} endpoint @returns {RangeTransition} */
-    _refuse(endpoint: "start" | "end"): RangeTransition;
-    /**
-     * Project one grid activation through the active endpoint, without mutating.
-     *
-     * `editable(bound)` reports whether a bound can receive a user pick. It
-     * guards every commit and the `start -> end` transition: when the next bound
-     * is uneditable the returned transition carries `close: true` instead of
-     * leaving the popup targeting a bound that can never change. `status:
-     * "complete"` stays reserved for an actually ordered pair.
-     * @param {string} date
-     * @param {(bound: "start" | "end") => boolean} [editable]
-     * @returns {RangeTransition}
-     */
-    project(date: string, editable?: (bound: "start" | "end") => boolean): RangeTransition;
-    /**
-     * Displayable band a candidate date would produce, or `null` when there is
-     * nothing to promise. Single source of truth for hover and keyboard previews:
-     * the projection rules with no mutation and no event.
-     *
-     * A preview only speaks during range creation, when exactly one bound is
-     * anchored and the other is still open. An empty range has no anchor to
-     * project from, and a complete pair is not a promise in progress —
-     * previewing it would repaint the committed band on every hover.
-     * @param {string} date
-     * @param {(bound: "start" | "end") => boolean} [editable]
-     * @returns {DateRange | null}
-     */
-    previewRange(date: string, editable?: (bound: "start" | "end") => boolean): DateRange | null;
-    /** @param {RangeTransition} transition @returns {RangeTransition} */
-    _apply(transition: RangeTransition): RangeTransition;
-    /**
-     * Apply one grid activation through the active endpoint.
-     * @param {string} date
-     * @param {(bound: "start" | "end") => boolean} [editable]
-     * @returns {RangeTransition}
-     */
-    activate(date: string, editable?: (bound: "start" | "end") => boolean): RangeTransition;
-}
+export declare function projectRange(state: RangeState, date: string, editable?: (bound: "start" | "end") => boolean): RangeTransition;
+/**
+ * Displayable band a candidate date would produce, or `null` when there is
+ * nothing to promise. Single source of truth for hover and keyboard previews:
+ * the projection rules with no mutation and no event.
+ *
+ * A preview only speaks during range creation, when exactly one bound is
+ * anchored and the other is still open. An empty range has no anchor to
+ * project from, and a complete pair is not a promise in progress —
+ * previewing it would repaint the committed band on every hover.
+ * @param {RangeState} state
+ * @param {string} date
+ * @param {(bound: "start" | "end") => boolean} [editable]
+ * @returns {DateRange | null}
+ */
+export declare function previewRange(state: RangeState, date: string, editable?: (bound: "start" | "end") => boolean): DateRange | null;
+/**
+ * The only projection allowed to paint a band: an ordered pair, or a
+ * start-only pair when the business range is inverted or start-less.
+ * @param {DateRange} range
+ * @returns {DateRange}
+ */
+export declare function displayableRange({ start, end }: DateRange): DateRange;
 /**
  * Link two date pickers without teaching either picker about its sibling.
  * Effective constraint: end >= start and start <= end.

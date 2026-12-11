@@ -269,6 +269,32 @@ test("a detached element keeps author attributes and normalizes only on read", a
   expect(detached).toEqual({ valueAttribute: "bogus", minAttribute: "not-a-date", min: "" });
 });
 
+test("value assignments before connection and while detached are what connect adopts", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const picker = document.createElement("date-picker");
+    picker.innerHTML = '<input name="when">';
+    picker.value = "2026-03-04";
+    const assigned = picker.value;
+    // The reflected attribute holds a detached value: writing it is assigning.
+    picker.setAttribute("value", "2026-05-06");
+    const fromAttribute = picker.value;
+    document.body.append(picker);
+    const hidden = picker.querySelector('input[type="hidden"]');
+    const connected = [picker.value, hidden?.value];
+    picker.value = "2026-07-08";
+    picker.remove();
+    const detached = [picker.value, picker.getAttribute("value")];
+    return { assigned, fromAttribute, connected, detached };
+  });
+  expect(state).toEqual({
+    assigned: "2026-03-04",
+    fromAttribute: "2026-05-06",
+    connected: ["2026-05-06", "2026-05-06"],
+    // Disconnected: the field is gone, the attribute still holds the value.
+    detached: ["2026-07-08", "2026-07-08"],
+  });
+});
+
 test("validate() falls back to native input validity while disconnected", async ({ page }) => {
   const valid = await page.evaluate(() => {
     const picker = document.getElementById("source-picker");

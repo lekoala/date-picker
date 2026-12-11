@@ -392,155 +392,100 @@
       return "in";
     return "";
   }
-
-  class DateRangeController {
-    constructor() {
-      this.activeEndpoint = "";
-      this.start = "";
-      this.end = "";
-    }
-    get range() {
-      return { start: this.start, end: this.end };
-    }
-    get displayableRange() {
-      const { start, end } = this.range;
-      if (!start)
-        return { start: "", end: "" };
-      if (end && compareDates(end, start) < 0)
-        return { start, end: "" };
-      return { start, end };
-    }
-    setBound(which, value) {
-      const next = value || "";
-      if (next && !isDate(next))
-        throw new TypeError(`Invalid range ${which}: ${next}`);
-      if (which === "end" ? this.end === next : this.start === next)
-        return false;
-      if (which === "end")
-        this.end = next;
-      else
-        this.start = next;
-      return true;
-    }
-    setPair(pair) {
-      const start = pair?.start || "";
-      const end = pair?.end || "";
-      if (start && !isDate(start))
-        throw new TypeError(`Invalid range start: ${start}`);
-      if (end && !isDate(end))
-        throw new TypeError(`Invalid range end: ${end}`);
-      const changedStart = this.start !== start;
-      const changedEnd = this.end !== end;
-      this.start = start;
-      this.end = end;
-      return changedStart || changedEnd;
-    }
-    get complete() {
-      return Boolean(this.start && this.end && compareDates(this.end, this.start) >= 0);
-    }
-    focus(endpoint) {
-      this.activeEndpoint = endpoint;
-    }
-    _refuse(endpoint) {
+  function projectRange(state, date, editable = () => true) {
+    if (!isDate(date))
+      throw new TypeError(`Invalid range activation: ${date}`);
+    const { start, end, activeEndpoint } = state;
+    const refuse = (endpoint) => ({
+      status: "refused",
+      endpoint,
+      changedEndpoints: [],
+      range: { start, end },
+      activeEndpoint
+    });
+    const complete = Boolean(start && end && compareDates(end, start) >= 0);
+    if (complete && (compareDates(date, start) < 0 || compareDates(date, end) > 0)) {
+      const endpoint = compareDates(date, start) < 0 ? "start" : "end";
+      if (!editable(endpoint))
+        return refuse(endpoint);
       return {
-        status: "refused",
+        status: "complete",
         endpoint,
-        changedEndpoints: [],
-        range: this.range,
-        activeEndpoint: this.activeEndpoint
+        changedEndpoints: [endpoint],
+        range: endpoint === "start" ? { start: date, end } : { start, end: date },
+        activeEndpoint: endpoint
       };
     }
-    project(date, editable = () => true) {
-      if (!isDate(date))
-        throw new TypeError(`Invalid range activation: ${date}`);
-      const { start, end } = this;
-      if (this.complete && (compareDates(date, start) < 0 || compareDates(date, end) > 0)) {
-        const endpoint = compareDates(date, start) < 0 ? "start" : "end";
-        if (!editable(endpoint))
-          return this._refuse(endpoint);
+    if (activeEndpoint === "end") {
+      if (start && !end && compareDates(date, start) < 0) {
+        if (!editable("start"))
+          return refuse("start");
+        if (!editable("end"))
+          return refuse("end");
         return {
           status: "complete",
-          endpoint,
-          changedEndpoints: [endpoint],
-          range: endpoint === "start" ? { start: date, end } : { start, end: date },
-          activeEndpoint: endpoint
-        };
-      }
-      if (this.activeEndpoint === "end") {
-        if (start && !end && compareDates(date, start) < 0) {
-          if (!editable("start"))
-            return this._refuse("start");
-          if (!editable("end"))
-            return this._refuse("end");
-          return {
-            status: "complete",
-            endpoint: "end",
-            changedEndpoints: ["start", "end"],
-            range: { start: date, end: start },
-            activeEndpoint: "end"
-          };
-        }
-        if (start && compareDates(date, start) < 0)
-          return this._refuse("end");
-        if (!editable("end"))
-          return this._refuse("end");
-        return {
-          status: start ? "complete" : "pending",
           endpoint: "end",
-          changedEndpoints: ["end"],
-          range: { start, end: date },
+          changedEndpoints: ["start", "end"],
+          range: { start: date, end: start },
           activeEndpoint: "end"
         };
       }
-      if (end && !start && compareDates(date, end) > 0) {
-        if (!editable("start"))
-          return this._refuse("start");
-        if (!editable("end"))
-          return this._refuse("end");
-        return {
-          status: "complete",
-          endpoint: "start",
-          changedEndpoints: ["start", "end"],
-          range: { start: end, end: date },
-          activeEndpoint: "start"
-        };
-      }
-      if (!editable("start"))
-        return this._refuse("start");
-      const canContinue = editable("end");
+      if (start && compareDates(date, start) < 0)
+        return refuse("end");
+      if (!editable("end"))
+        return refuse("end");
       return {
-        status: "pending",
-        endpoint: "start",
-        changedEndpoints: ["start"],
-        range: { start: date, end },
-        activeEndpoint: canContinue ? "end" : this.activeEndpoint,
-        ...canContinue ? {} : { close: true }
+        status: start ? "complete" : "pending",
+        endpoint: "end",
+        changedEndpoints: ["end"],
+        range: { start, end: date },
+        activeEndpoint: "end"
       };
     }
-    previewRange(date, editable = () => true) {
-      if (!isDate(date))
-        return null;
-      if (Boolean(this.start) === Boolean(this.end))
-        return null;
-      const transition = this.project(date, editable);
-      if (transition.status === "refused")
-        return null;
-      const { start, end } = transition.range;
-      if (!start || end && compareDates(end, start) < 0)
-        return null;
-      return { start, end };
+    if (end && !start && compareDates(date, end) > 0) {
+      if (!editable("start"))
+        return refuse("start");
+      if (!editable("end"))
+        return refuse("end");
+      return {
+        status: "complete",
+        endpoint: "start",
+        changedEndpoints: ["start", "end"],
+        range: { start: end, end: date },
+        activeEndpoint: "start"
+      };
     }
-    _apply(transition) {
-      if (transition.status === "refused")
-        return transition;
-      this.start = transition.range.start;
-      this.end = transition.range.end;
-      this.activeEndpoint = transition.activeEndpoint;
-      return transition;
-    }
-    activate(date, editable = () => true) {
-      return this._apply(this.project(date, editable));
-    }
+    if (!editable("start"))
+      return refuse("start");
+    const canContinue = editable("end");
+    return {
+      status: "pending",
+      endpoint: "start",
+      changedEndpoints: ["start"],
+      range: { start: date, end },
+      activeEndpoint: canContinue ? "end" : activeEndpoint,
+      ...canContinue ? {} : { close: true }
+    };
+  }
+  function previewRange(state, date, editable = () => true) {
+    if (!isDate(date))
+      return null;
+    if (Boolean(state.start) === Boolean(state.end))
+      return null;
+    const transition = projectRange(state, date, editable);
+    if (transition.status === "refused")
+      return null;
+    const { start, end } = transition.range;
+    if (!start || end && compareDates(end, start) < 0)
+      return null;
+    return { start, end };
+  }
+  function displayableRange({ start, end }) {
+    if (!start)
+      return { start: "", end: "" };
+    if (end && compareDates(end, start) < 0)
+      return { start, end: "" };
+    return { start, end };
   }
 
   // src/date-mask.js
@@ -2566,9 +2511,8 @@
     constructor() {
       super();
       this._reflecting = false;
-      this._value = "";
       this._fields = [];
-      this._range = null;
+      this._activeEndpoint = "";
       this._orderOwner = "";
       this._timeFields = [null, null];
       this._timeOrderOwned = new Set;
@@ -2593,10 +2537,24 @@
       this._coordinateSpace = "viewport";
     }
     _rangeMode() {
-      return this.hasAttribute("range") && Boolean(this._range);
+      return Boolean(this._fields[0]?.endpoint);
     }
     _singleField() {
-      return this._range ? null : this._fields[0] ?? null;
+      const field = this._fields[0];
+      return field && !field.endpoint ? field : null;
+    }
+    _currentValue() {
+      const field = this._singleField();
+      if (field)
+        return field.canonical;
+      const attribute = this.getAttribute("value") || "";
+      return isDate(attribute) ? attribute : "";
+    }
+    _rangeValue() {
+      return { start: this._fields[0]?.canonical || "", end: this._fields[1]?.canonical || "" };
+    }
+    _rangeState() {
+      return { ...this._rangeValue(), activeEndpoint: this._activeEndpoint };
     }
     connectedCallback() {
       if (this._session)
@@ -2626,9 +2584,7 @@
         return;
       this._session = createSession();
       const range = inputs.length === 2;
-      if (range)
-        this._range = new DateRangeController;
-      else
+      if (!range)
         this._discoverTimeFields();
       this._fields = inputs.map((input, index) => {
         const endpoint = range ? index === 1 ? "end" : "start" : "";
@@ -2706,7 +2662,7 @@
       else
         field.setDraft(input.value);
       if (field.hidden)
-        field.hidden.defaultValue = this._value;
+        field.hidden.defaultValue = field.canonical;
       field.adoptDefault();
     }
     _adoptInitialRange() {
@@ -2757,7 +2713,7 @@
       for (const field of this._fields)
         field.teardown();
       this._fields = [];
-      this._range = null;
+      this._activeEndpoint = "";
       this._returnFocus = null;
       this._panel?.remove();
       this._formatHint?.remove();
@@ -2773,7 +2729,7 @@
       if (!this._session)
         return;
       if (name === "value" && newValue && !isDate(newValue)) {
-        this._reflectValue(this._value);
+        this._reflectValue(this._currentValue());
         return;
       }
       if ((name === "min" || name === "max") && newValue && !isDate(newValue)) {
@@ -2808,7 +2764,7 @@
       return this._calendar;
     }
     get value() {
-      return this._rangeMode() ? undefined : this._value;
+      return this._rangeMode() ? undefined : this._currentValue();
     }
     set value(value) {
       if (this._rangeMode()) {
@@ -2819,7 +2775,7 @@
       this._setValue(value || "", { emit: false, format: true });
     }
     get range() {
-      return this._rangeMode() && this._range ? { ...this._range.range } : undefined;
+      return this._rangeMode() ? this._rangeValue() : undefined;
     }
     set range(value) {
       if (!this._rangeMode())
@@ -2977,7 +2933,7 @@
     _syncFields() {
       for (const field of this._fields)
         field.syncInputState();
-      const active = this._fields[this._range?.activeEndpoint === "end" ? 1 : 0];
+      const active = this._fields[this._activeEndpoint === "end" ? 1 : 0];
       if (this._open && active && !isEditable(active.input))
         this.hide(false);
     }
@@ -3050,12 +3006,12 @@
         timeInput.addEventListener("change", () => this._revalidateTimeOrder(endpoint), { signal });
       }
       calendar._activationHost = (date, origin) => {
-        if (this._range)
+        if (this._rangeMode())
           this._activateRange(date, origin);
         else
           this._activateValue(date);
       };
-      if (this._range) {
+      if (this._rangeMode()) {
         calendar.addEventListener("datefocus", (event) => this._onGridDateFocus(event), { signal });
         calendar.addEventListener("pointerover", (event) => this._onGridPointerOver(event), { signal });
         calendar.addEventListener("pointerleave", () => this._onGridPointerLeave(), { signal });
@@ -3078,10 +3034,10 @@
     }
     _activateRange(date, origin) {
       const calendar = this._calendar;
-      if (origin !== "user" || !this._range || !calendar)
+      if (origin !== "user" || !this._rangeMode() || !calendar)
         return;
       const editable = (bound) => this._boundEditable(bound);
-      const result = this._range.activate(date, editable);
+      const result = projectRange(this._rangeState(), date, editable);
       if (result.status === "refused") {
         calendar.dispatchEvent(new CustomEvent("dateinvalid", {
           detail: { date, state: calendar.getDateState(date) },
@@ -3100,10 +3056,10 @@
     }
     _activateRangeEndpoint(endpoint) {
       const calendar = this._calendar;
-      if (!this._range || !calendar)
+      if (!this._rangeMode() || !calendar)
         return;
-      this._range.focus(endpoint);
-      const target = this._boundCanonical(endpoint) || todayISO();
+      this._activeEndpoint = endpoint;
+      const target = this._fields[endpoint === "end" ? 1 : 0]?.canonical || todayISO();
       calendar.display = monthKey(target);
       calendar.focusedDate = target;
       this._clearPreview();
@@ -3120,7 +3076,7 @@
         this._defer(() => this._calendar?.focusGrid());
         return;
       }
-      if (endpoint && endpoint !== this._range?.activeEndpoint) {
+      if (endpoint && endpoint !== this._activeEndpoint) {
         this._activateRangeEndpoint(endpoint);
         return;
       }
@@ -3148,7 +3104,7 @@
       if (event.key === "ArrowDown") {
         event.preventDefault();
         if (endpoint)
-          this._range?.focus(endpoint);
+          this._activeEndpoint = endpoint;
         if (this._open) {
           this._defer(() => this._calendar?.focusGrid());
         } else {
@@ -3161,7 +3117,7 @@
     }
     _onFieldFocus(endpoint, event) {
       if (endpoint)
-        this._range?.focus(endpoint);
+        this._activeEndpoint = endpoint;
       if (!this.openOnFocus || this._suppressFocusOpen)
         return;
       const related = event.relatedTarget;
@@ -3176,8 +3132,9 @@
     }
     _applyRangeTransition(transition) {
       const fields = this._fields;
-      if (!fields || !this._range || transition.status === "refused")
+      if (!this._rangeMode() || transition.status === "refused")
         return;
+      this._activeEndpoint = transition.activeEndpoint;
       const moved = [];
       for (const which of transition.changedEndpoints) {
         const field = fields[which === "end" ? 1 : 0];
@@ -3200,10 +3157,10 @@
     }
     _setPreview(date) {
       const calendar = this._calendar;
-      if (!calendar || !this._range || !this._open)
+      if (!calendar || !this._rangeMode() || !this._open)
         return;
       const candidate = isDate(date) && calendar._availability(date) === "enabled" ? date : "";
-      const preview = candidate ? this._range.previewRange(candidate, (bound) => this._boundEditable(bound)) : null;
+      const preview = candidate ? previewRange(this._rangeState(), candidate, (bound) => this._boundEditable(bound)) : null;
       if (!preview) {
         this._clearPreview();
         return;
@@ -3258,8 +3215,9 @@
       calendar.dateState = this._dateState;
       calendar.renderDay = this._renderDay;
       calendar.isDateDisabled = this._isDateDisabled;
-      if (!this._range && this._value)
-        calendar._syncHostValue(this._value);
+      const value = this._singleField()?.canonical;
+      if (value)
+        calendar._syncHostValue(value);
       if (panel)
         panel.setAttribute("aria-label", this.messages.calendar);
     }
@@ -3293,20 +3251,20 @@
     _setValue(value, options = {}) {
       if (value && !isDate(value))
         throw new TypeError(`Invalid date-picker value: ${value}`);
-      const previous = this._value;
-      this._value = value || "";
+      const next = value || "";
+      const previous = this._currentValue();
       if (options.reflect !== false)
-        this._reflectValue(this._value);
+        this._reflectValue(next);
       const field = this._singleField();
-      field?.setCanonical(this._value, { format: options.format !== false });
+      field?.setCanonical(next, { format: options.format !== false });
       if (this._calendar) {
-        this._calendar._syncHostValue(this._value);
-        if (this._value && options.moveDisplay !== false)
-          this._calendar.focusedDate = this._value;
+        this._calendar._syncHostValue(next);
+        if (next && options.moveDisplay !== false)
+          this._calendar.focusedDate = next;
       }
       this._refreshButtonLabel();
-      if (previous !== this._value) {
-        this._notify(this, new CustomEvent("valuechange", { detail: { value: this._value }, bubbles: true }));
+      if (previous !== next) {
+        this._notify(this, new CustomEvent("valuechange", { detail: { value: next }, bubbles: true }));
         if (options.emit && field) {
           this._notify(field.input, new Event("input", { bubbles: true }));
           this._notify(field.input, new Event("change", { bubbles: true }));
@@ -3364,14 +3322,13 @@
     }
     _setBound(which, value, options = {}) {
       const field = this._fields[which === "end" ? 1 : 0];
-      if (!this._range || !field)
+      if (!this._rangeMode() || !field)
         return false;
       if (options.user === true && !isEditable(field.input))
         return false;
       const next = value || "";
       const previous = field.canonical;
       field.setCanonical(next, { format: options.format !== false });
-      this._range.setBound(which, next);
       const changed = previous !== next;
       if (changed) {
         this._syncHighlight();
@@ -3388,9 +3345,8 @@
       return changed;
     }
     _setRange(start, end, options = {}) {
-      if (!this._range)
+      if (!this._rangeMode())
         return;
-      this._range.setPair({ start: start || "", end: end || "" });
       this._fields[0].setCanonical(start || "", { format: options.format !== false });
       this._fields[1].setCanonical(end || "", { format: options.format !== false });
       this._syncHighlight();
@@ -3399,23 +3355,15 @@
       if (options.emit !== false)
         this._emitRangeChange();
     }
-    _boundCanonical(which) {
-      return this._range ? which === "end" ? this._range.end : this._range.start : "";
-    }
     _emitRangeChange() {
-      if (!this._range)
-        return;
-      this._notify(this, new CustomEvent("rangechange", { detail: { ...this._range.range }, bubbles: true }));
-    }
-    _displayRange() {
-      return this._range ? this._range.displayableRange : { start: "", end: "" };
+      this._notify(this, new CustomEvent("rangechange", { detail: this._rangeValue(), bubbles: true }));
     }
     _syncHighlight() {
-      if (!this._calendar || !this._range)
+      if (!this._calendar || !this._rangeMode())
         return;
       this._previewDate = "";
       this._calendar.removeAttribute("data-range-preview");
-      this._calendar.highlightedRange = this._displayRange();
+      this._calendar.highlightedRange = displayableRange(this._rangeValue());
     }
     _blameOrder(which) {
       this._orderOwner = which;
@@ -3477,10 +3425,10 @@
       if (!(event instanceof CustomEvent))
         return true;
       if (event.type === "valuechange")
-        return event.detail.value === this._value;
+        return event.detail.value === this._currentValue();
       if (event.type === "rangechange") {
-        const range = this._range?.range;
-        return Boolean(range && range.start === event.detail.start && range.end === event.detail.end);
+        const range = this._rangeValue();
+        return range.start === event.detail.start && range.end === event.detail.end;
       }
       return true;
     }
@@ -3498,11 +3446,11 @@
     }
     _restoreDefault() {
       const [first, second] = this._fields.map((field) => field.restoreDefault());
-      if (this._range)
+      if (this._rangeMode())
         this._setRange(first, second || "");
       else
         this._setValue(first, { emit: false, format: true });
-      const target = (this._range ? this._range.start : this._value) || todayISO();
+      const target = this._fields[0]?.canonical || todayISO();
       if (this._calendar) {
         this._calendar.display = monthKey(target);
         this._calendar.focusedDate = target;
@@ -3539,9 +3487,9 @@
       });
     }
     _resolveRangeEndpoint() {
-      if (!this._range)
+      if (!this._rangeMode())
         return "";
-      const preferred = this._range.activeEndpoint || "start";
+      const preferred = this._activeEndpoint || "start";
       if (this._boundEditable(preferred))
         return preferred;
       const alternative = preferred === "end" ? "start" : "end";
@@ -3570,7 +3518,7 @@
           return nativeValidity();
       }
       this._revalidateCurrent();
-      if (this._range) {
+      if (this._rangeMode()) {
         this._blameOrder("end");
       } else {
         this._revalidateTimeOrder("start");
@@ -3609,7 +3557,7 @@
         const input = single.input;
         if (!isEditable(input))
           return;
-        const target = this._value || single.parse(input.value) || todayISO();
+        const target = single.canonical || single.parse(input.value) || todayISO();
         calendar.display = monthKey(target);
         calendar.focusedDate = target;
         this._returnFocus = options.returnFocus instanceof HTMLElement ? options.returnFocus : input;
@@ -3653,7 +3601,7 @@
       this._setExpanded(false);
       this._syncHighlight();
       if (restoreFocus) {
-        if (this._range) {
+        if (this._rangeMode()) {
           const endpoint = this._resolveRangeEndpoint();
           if (endpoint)
             this._focusField(endpoint);

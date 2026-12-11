@@ -23,6 +23,7 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 
 ### Fixed
 
+- On a detached `<date-picker>`, `value` reads the `value` attribute, so an attribute written while detached is what `value` returns and what the next connection adopts. It previously returned the last property assignment until reconnection.
 - A `messages` change (instance or global defaults) re-translates the picker's validity messages without committing a draft the user is still typing. It previously ran `validate()`, which committed and announced the draft.
 - A range bound that is both refused by the source and inverted reports its own availability error rather than the order error: a field's own error always comes first.
 - In range mode, reopening the popup with `show()` (no endpoint) after a first pick resumes on the bound the workflow moved to (end), like the focus restore on close, instead of the last focused bound.

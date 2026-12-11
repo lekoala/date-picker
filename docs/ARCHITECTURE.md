@@ -177,7 +177,7 @@ The popup remains in authored DOM, preserving inherited locale/theme/density con
 
 Two product shapes cover the range cases, and both keep range rules outside the classes:
 
-`<date-picker range>` shares **one** calendar surface between two editable fields. Each input is owned by a `DateFieldController`, in single and range mode alike: parsing, hidden ISO, commit, its own calendar trigger (inserted right after it), the combobox ARIA and the attributes the enhancement generated, and the teardown back to a native field. The pair is driven by `DateRangeController` in `date-range.js`, which owns the active-endpoint transitions and the start/end state; the active endpoint is also the bound a reopening without an explicit endpoint resumes on. The shell switches the active endpoint without closing the shared popup. `DatePickerElement` remains a shell: it coordinates DOM/popup/focus only. `value` is unavailable in range mode and `range` is the atomic pair API; inverted or incomplete business ranges are never forwarded to `highlightedRange`, which stays presentation-only.
+`<date-picker range>` shares **one** calendar surface between two editable fields. Each input is owned by a `DateFieldController`, in single and range mode alike: parsing, hidden ISO, commit, its own calendar trigger (inserted right after it), the combobox ARIA and the attributes the enhancement generated, and the teardown back to a native field. The fields are the only authority for the pair; the picker keeps only the active endpoint, and the pure machine in `date-range.js` (`projectRange()`, shared by activation and preview) decides each transition from that state. The active endpoint is also the bound a reopening without an explicit endpoint resumes on. The shell switches the active endpoint without closing the shared popup. `DatePickerElement` remains a shell: it coordinates DOM/popup/focus only. `value` is unavailable in range mode and `range` is the atomic pair API; inverted or incomplete business ranges are never forwarded to `highlightedRange`, which stays presentation-only.
 
 `linkDateRange(start, end)` keeps the external relationship for two visually separate pickers:
 
@@ -343,8 +343,9 @@ Name the authority before touching sync code; everything else is a projection re
 
 | State | Authority | Projections |
 |---|---|---|
-| single value | `DatePickerElement._value` | field canonical, hidden ISO, formatted text, `calendar.value`, `value` attribute |
-| range value | `DateRangeController.start/end` | each field canonical, hidden ISO, texts, `calendar.highlightedRange` (only when displayable) |
+| single value | the field's canonical value (`DateFieldController.canonical`); the reflected `value` attribute before connection and while detached | hidden ISO, formatted text, `calendar.value`, `value` attribute, `valuechange` |
+| range value | each bound field's canonical value | hidden ISOs, texts, `range`, `rangechange`, `calendar.highlightedRange` (only when displayable) |
+| range workflow | the picker's active endpoint | transitions and previews, both read through `projectRange()` |
 | calendar view | `CalendarModel` | DOM |
 | availability | the calendar's source cache, written only by loads | resolved date state, validity |
 | draft | input text | re-read at commit; one status `clean \| editing \| pending \| invalid` (§11.1) |

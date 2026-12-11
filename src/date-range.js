@@ -56,9 +56,16 @@ export function rangePosition(date, range) {
  */
 
 /**
- * Pure two-bound state machine for the shared-calendar range picker. Covers
- * start/end state and the active-endpoint transition rules; it knows nothing
- * about DOM, popups or async availability.
+ * @typedef {DateRange & {activeEndpoint: "" | "start" | "end"}} RangeState
+ * The pair, read from the fields that hold it, and the bound the next pick
+ * targets.
+ */
+
+/**
+ * Pure two-bound state machine for the shared-calendar range picker: the
+ * active-endpoint transition rules over a `RangeState` it never stores. The
+ * fields are the only authority for the pair; this knows nothing about DOM,
+ * popups or async availability.
  *
  * Interaction contract:
  * - opening through a field targets that bound;
@@ -72,215 +79,135 @@ export function rangePosition(date, range) {
  * - activating through `start` commits `start`, moves the active endpoint to
  *   `end` and leaves the popup open for the second selection.
  *
- * Each rule exists once, as a `project()` projection; `activate()` only
- * applies one. Keyboard and pointer previews read the same projection, so a
- * second copy of the interaction rules cannot drift into the DOM layer.
+ * Each rule exists once, in `projectRange()`: the picker applies its result
+ * to the fields, and keyboard and pointer previews read the same projection,
+ * so a second copy of the interaction rules cannot drift into the DOM layer.
  *
  * Text entry is deliberately outside this machine: a typed pair may be
  * temporarily inverted and report a validation error. It is the coordinator's
  * job to forward only a displayable range to `calendar.highlightedRange`.
+ *
+ * `editable(bound)` reports whether a bound can receive a user pick. It
+ * guards every commit and the `start -> end` transition: when the next bound
+ * is uneditable the returned transition carries `close: true` instead of
+ * leaving the popup targeting a bound that can never change. `status:
+ * "complete"` stays reserved for an actually ordered pair.
+ * @param {RangeState} state
+ * @param {string} date
+ * @param {(bound: "start" | "end") => boolean} [editable]
+ * @returns {RangeTransition}
  */
-export class DateRangeController {
-  constructor() {
-    /** @type {"" | "start" | "end"} */
-    this.activeEndpoint = "";
-    this.start = "";
-    this.end = "";
-  }
-
-  /** @returns {DateRange} */
-  get range() {
-    return { start: this.start, end: this.end };
-  }
-
-  /**
-   * The only projection allowed to paint a band: an ordered pair, or a
-   * start-only pair when the business range is inverted or start-less.
-   * Reading it never mutates the pair.
-   * @returns {DateRange}
-   */
-  get displayableRange() {
-    const { start, end } = this.range;
-    if (!start) return { start: "", end: "" };
-    if (end && compareDates(end, start) < 0) return { start, end: "" };
-    return { start, end };
-  }
-
-  /**
-   * Write one bound (typed entry, reset, programmatic assignment). Returns
-   * whether the bound actually moved. The pair is stored exactly as given:
-   * a typed pair may be temporarily inverted, so this never reorders or
-   * normalizes — `normalizeRange()` stays the public-assignment contract.
-   * @param {"start" | "end"} which @param {string} value @returns {boolean}
-   */
-  setBound(which, value) {
-    const next = value || "";
-    if (next && !isDate(next)) throw new TypeError(`Invalid range ${which}: ${next}`);
-    if (which === "end" ? this.end === next : this.start === next) return false;
-    if (which === "end") this.end = next;
-    else this.start = next;
-    return true;
-  }
-
-  /**
-   * Write the whole pair atomically (a typed pair may be temporarily
-   * inverted; see `setBound`). Returns whether either bound moved.
-   * @param {{start?:string, end?:string}} pair @returns {boolean}
-   */
-  setPair(pair) {
-    const start = pair?.start || "";
-    const end = pair?.end || "";
-    if (start && !isDate(start)) throw new TypeError(`Invalid range start: ${start}`);
-    if (end && !isDate(end)) throw new TypeError(`Invalid range end: ${end}`);
-    const changedStart = this.start !== start;
-    const changedEnd = this.end !== end;
-    this.start = start;
-    this.end = end;
-    return changedStart || changedEnd;
-  }
-
-  /** Whether both bounds exist and are ordered (start <= end). */
-  get complete() {
-    return Boolean(this.start && this.end && compareDates(this.end, this.start) >= 0);
-  }
-
-  /** @param {"" | "start" | "end"} endpoint */
-  focus(endpoint) {
-    this.activeEndpoint = endpoint;
-  }
-
+export function projectRange(state, date, editable = () => true) {
+  if (!isDate(date)) throw new TypeError(`Invalid range activation: ${date}`);
+  const { start, end, activeEndpoint } = state;
   /** @param {"start" | "end"} endpoint @returns {RangeTransition} */
-  _refuse(endpoint) {
+  const refuse = (endpoint) => ({
+    status: "refused",
+    endpoint,
+    changedEndpoints: [],
+    range: { start, end },
+    activeEndpoint,
+  });
+  const complete = Boolean(start && end && compareDates(end, start) >= 0);
+  if (complete && (compareDates(date, start) < 0 || compareDates(date, end) > 0)) {
+    const endpoint = compareDates(date, start) < 0 ? "start" : "end";
+    if (!editable(endpoint)) return refuse(endpoint);
     return {
-      status: "refused",
+      status: "complete",
       endpoint,
-      changedEndpoints: [],
-      range: this.range,
-      activeEndpoint: this.activeEndpoint,
+      changedEndpoints: [endpoint],
+      range: endpoint === "start" ? { start: date, end } : { start, end: date },
+      activeEndpoint: endpoint,
     };
   }
-
-  /**
-   * Project one grid activation through the active endpoint, without mutating.
-   *
-   * `editable(bound)` reports whether a bound can receive a user pick. It
-   * guards every commit and the `start -> end` transition: when the next bound
-   * is uneditable the returned transition carries `close: true` instead of
-   * leaving the popup targeting a bound that can never change. `status:
-   * "complete"` stays reserved for an actually ordered pair.
-   * @param {string} date
-   * @param {(bound: "start" | "end") => boolean} [editable]
-   * @returns {RangeTransition}
-   */
-  project(date, editable = () => true) {
-    if (!isDate(date)) throw new TypeError(`Invalid range activation: ${date}`);
-    const { start, end } = this;
-    if (this.complete && (compareDates(date, start) < 0 || compareDates(date, end) > 0)) {
-      const endpoint = compareDates(date, start) < 0 ? "start" : "end";
-      if (!editable(endpoint)) return this._refuse(endpoint);
+  if (activeEndpoint === "end") {
+    if (start && !end && compareDates(date, start) < 0) {
+      // Second pick of a range being created: sort it instead of refusing.
+      // Both bounds move at once, which is why a transition has to describe
+      // the whole pair rather than a single endpoint.
+      if (!editable("start")) return refuse("start");
+      if (!editable("end")) return refuse("end");
       return {
         status: "complete",
-        endpoint,
-        changedEndpoints: [endpoint],
-        range: endpoint === "start" ? { start: date, end } : { start, end: date },
-        activeEndpoint: endpoint,
-      };
-    }
-    if (this.activeEndpoint === "end") {
-      if (start && !end && compareDates(date, start) < 0) {
-        // Second pick of a range being created: sort it instead of refusing.
-        // Both bounds move at once, which is why a transition has to describe
-        // the whole pair rather than a single endpoint.
-        if (!editable("start")) return this._refuse("start");
-        if (!editable("end")) return this._refuse("end");
-        return {
-          status: "complete",
-          endpoint: "end",
-          changedEndpoints: ["start", "end"],
-          range: { start: date, end: start },
-          activeEndpoint: "end",
-        };
-      }
-      // An existing pair keeps each bound's identity: an `end` before `start`
-      // is refused rather than rewriting `start` behind the user's back.
-      if (start && compareDates(date, start) < 0) return this._refuse("end");
-      if (!editable("end")) return this._refuse("end");
-      return {
-        status: start ? "complete" : "pending",
         endpoint: "end",
-        changedEndpoints: ["end"],
-        range: { start, end: date },
+        changedEndpoints: ["start", "end"],
+        range: { start: date, end: start },
         activeEndpoint: "end",
       };
     }
-    if (end && !start && compareDates(date, end) > 0) {
-      // Mirror of the end-side sort, for a range anchored by its end: no
-      // calendar interaction may produce an inverted pair, from either side.
-      if (!editable("start")) return this._refuse("start");
-      if (!editable("end")) return this._refuse("end");
-      return {
-        status: "complete",
-        endpoint: "start",
-        changedEndpoints: ["start", "end"],
-        range: { start: end, end: date },
-        activeEndpoint: "start",
-      };
-    }
-    if (!editable("start")) return this._refuse("start");
-    const canContinue = editable("end");
+    // An existing pair keeps each bound's identity: an `end` before `start`
+    // is refused rather than rewriting `start` behind the user's back.
+    if (start && compareDates(date, start) < 0) return refuse("end");
+    if (!editable("end")) return refuse("end");
     return {
-      status: "pending",
-      endpoint: "start",
-      changedEndpoints: ["start"],
-      range: { start: date, end },
-      activeEndpoint: canContinue ? "end" : this.activeEndpoint,
-      // The range stays incomplete but must close: the next bound cannot
-      // receive the complementary pick.
-      ...(canContinue ? {} : { close: true }),
+      status: start ? "complete" : "pending",
+      endpoint: "end",
+      changedEndpoints: ["end"],
+      range: { start, end: date },
+      activeEndpoint: "end",
     };
   }
-
-  /**
-   * Displayable band a candidate date would produce, or `null` when there is
-   * nothing to promise. Single source of truth for hover and keyboard previews:
-   * the projection rules with no mutation and no event.
-   *
-   * A preview only speaks during range creation, when exactly one bound is
-   * anchored and the other is still open. An empty range has no anchor to
-   * project from, and a complete pair is not a promise in progress —
-   * previewing it would repaint the committed band on every hover.
-   * @param {string} date
-   * @param {(bound: "start" | "end") => boolean} [editable]
-   * @returns {DateRange | null}
-   */
-  previewRange(date, editable = () => true) {
-    if (!isDate(date)) return null;
-    if (Boolean(this.start) === Boolean(this.end)) return null;
-    const transition = this.project(date, editable);
-    if (transition.status === "refused") return null;
-    const { start, end } = transition.range;
-    if (!start || (end && compareDates(end, start) < 0)) return null;
-    return { start, end };
+  if (end && !start && compareDates(date, end) > 0) {
+    // Mirror of the end-side sort, for a range anchored by its end: no
+    // calendar interaction may produce an inverted pair, from either side.
+    if (!editable("start")) return refuse("start");
+    if (!editable("end")) return refuse("end");
+    return {
+      status: "complete",
+      endpoint: "start",
+      changedEndpoints: ["start", "end"],
+      range: { start: end, end: date },
+      activeEndpoint: "start",
+    };
   }
+  if (!editable("start")) return refuse("start");
+  const canContinue = editable("end");
+  return {
+    status: "pending",
+    endpoint: "start",
+    changedEndpoints: ["start"],
+    range: { start: date, end },
+    activeEndpoint: canContinue ? "end" : activeEndpoint,
+    // The range stays incomplete but must close: the next bound cannot
+    // receive the complementary pick.
+    ...(canContinue ? {} : { close: true }),
+  };
+}
 
-  /** @param {RangeTransition} transition @returns {RangeTransition} */
-  _apply(transition) {
-    if (transition.status === "refused") return transition;
-    this.start = transition.range.start;
-    this.end = transition.range.end;
-    this.activeEndpoint = transition.activeEndpoint;
-    return transition;
-  }
+/**
+ * Displayable band a candidate date would produce, or `null` when there is
+ * nothing to promise. Single source of truth for hover and keyboard previews:
+ * the projection rules with no mutation and no event.
+ *
+ * A preview only speaks during range creation, when exactly one bound is
+ * anchored and the other is still open. An empty range has no anchor to
+ * project from, and a complete pair is not a promise in progress —
+ * previewing it would repaint the committed band on every hover.
+ * @param {RangeState} state
+ * @param {string} date
+ * @param {(bound: "start" | "end") => boolean} [editable]
+ * @returns {DateRange | null}
+ */
+export function previewRange(state, date, editable = () => true) {
+  if (!isDate(date)) return null;
+  if (Boolean(state.start) === Boolean(state.end)) return null;
+  const transition = projectRange(state, date, editable);
+  if (transition.status === "refused") return null;
+  const { start, end } = transition.range;
+  if (!start || (end && compareDates(end, start) < 0)) return null;
+  return { start, end };
+}
 
-  /**
-   * Apply one grid activation through the active endpoint.
-   * @param {string} date
-   * @param {(bound: "start" | "end") => boolean} [editable]
-   * @returns {RangeTransition}
-   */
-  activate(date, editable = () => true) {
-    return this._apply(this.project(date, editable));
-  }
+/**
+ * The only projection allowed to paint a band: an ordered pair, or a
+ * start-only pair when the business range is inverted or start-less.
+ * @param {DateRange} range
+ * @returns {DateRange}
+ */
+export function displayableRange({ start, end }) {
+  if (!start) return { start: "", end: "" };
+  if (end && compareDates(end, start) < 0) return { start, end: "" };
+  return { start, end };
 }
 
 /** @param {string} a @param {string} b */

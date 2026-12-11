@@ -8,7 +8,7 @@ import {
 import { compareDates, isDate, monthKey, todayISO } from "./date.js";
 import { DateCalendarElement } from "./date-calendar.js";
 import { DateFieldController, isEditable, setInputValidity } from "./date-field.js";
-import { DateRangeController, normalizeRange } from "./date-range.js";
+import { displayableRange, normalizeRange, previewRange, projectRange } from "./date-range.js";
 import { formatLongDate, resolveLocale } from "./intl.js";
 import { getDefaultMessages, setDefaultMessages, subscribeDefaultMessages } from "./messages.js";
 import { createSession, guard } from "./session.js";
@@ -55,11 +55,11 @@ export class DatePickerElement extends HTMLElement {
   constructor() {
     super();
     this._reflecting = false;
-    this._value = "";
     /** Enhanced date fields: one, or the start and end bounds in range mode. @type {DateFieldController[]} */
     this._fields = [];
-    /** @type {DateRangeController | null} */
-    this._range = null;
+    /** Range bound the next pick targets: the fields hold the pair, the
+     * picker only which bound the workflow is on. @type {"" | "start" | "end"} */
+    this._activeEndpoint = "";
     /** Range bound an inverted pair is blamed on: the one modified last. @type {"" | "start" | "end"} */
     this._orderOwner = "";
     /** Native time companions, [start, end]. @type {[HTMLInputElement | null, HTMLInputElement | null]} */
@@ -102,13 +102,37 @@ export class DatePickerElement extends HTMLElement {
     this._coordinateSpace = "viewport";
   }
 
+  /** Whether this picker is enhanced as a range: its fields drive bounds. */
   _rangeMode() {
-    return this.hasAttribute("range") && Boolean(this._range);
+    return Boolean(this._fields[0]?.endpoint);
   }
 
   /** The field of a single picker, or null (range mode, or not enhanced). */
   _singleField() {
-    return this._range ? null : (this._fields[0] ?? null);
+    const field = this._fields[0];
+    return field && !field.endpoint ? field : null;
+  }
+
+  /**
+   * Single-mode value. Once enhanced the field is the only authority; before
+   * connection and while detached, the reflected `value` attribute holds the
+   * assignment (and is read back at connect).
+   */
+  _currentValue() {
+    const field = this._singleField();
+    if (field) return field.canonical;
+    const attribute = this.getAttribute("value") || "";
+    return isDate(attribute) ? attribute : "";
+  }
+
+  /** The range pair, read from the bound fields. @returns {{start: string, end: string}} */
+  _rangeValue() {
+    return { start: this._fields[0]?.canonical || "", end: this._fields[1]?.canonical || "" };
+  }
+
+  /** Input of the range machine. @returns {import("./date-range.js").RangeState} */
+  _rangeState() {
+    return { ...this._rangeValue(), activeEndpoint: this._activeEndpoint };
   }
 
   connectedCallback() {
@@ -143,8 +167,7 @@ export class DatePickerElement extends HTMLElement {
     if (!inputs) return;
     this._session = createSession();
     const range = inputs.length === 2;
-    if (range) this._range = new DateRangeController();
-    else this._discoverTimeFields();
+    if (!range) this._discoverTimeFields();
     this._fields = inputs.map((input, index) => {
       const endpoint = range ? (index === 1 ? "end" : "start") : "";
       const field = new DateFieldController(input, {
@@ -234,7 +257,7 @@ export class DatePickerElement extends HTMLElement {
     // recommits the canonical value from them. Only when enhancement itself
     // supplies the initial text (picker value attr, no input value attr) does
     // that text become the default to restore.
-    if (field.hidden) field.hidden.defaultValue = this._value;
+    if (field.hidden) field.hidden.defaultValue = field.canonical;
     field.adoptDefault();
   }
 
@@ -293,7 +316,7 @@ export class DatePickerElement extends HTMLElement {
     this._timeFields = [null, null];
     for (const field of this._fields) field.teardown();
     this._fields = [];
-    this._range = null;
+    this._activeEndpoint = "";
     this._returnFocus = null;
     this._panel?.remove();
     this._formatHint?.remove();
@@ -310,7 +333,7 @@ export class DatePickerElement extends HTMLElement {
     // constrained sync or validation runs on a detached element.
     if (!this._session) return;
     if (name === "value" && newValue && !isDate(newValue)) {
-      this._reflectValue(this._value);
+      this._reflectValue(this._currentValue());
       return;
     }
     if ((name === "min" || name === "max") && newValue && !isDate(newValue)) {
@@ -348,7 +371,7 @@ export class DatePickerElement extends HTMLElement {
 
   /** @public */
   get value() {
-    return this._rangeMode() ? undefined : this._value;
+    return this._rangeMode() ? undefined : this._currentValue();
   }
 
   set value(value) {
@@ -361,7 +384,7 @@ export class DatePickerElement extends HTMLElement {
 
   /** @public */
   get range() {
-    return this._rangeMode() && this._range ? { ...this._range.range } : undefined;
+    return this._rangeMode() ? this._rangeValue() : undefined;
   }
 
   set range(value) {
@@ -560,7 +583,7 @@ export class DatePickerElement extends HTMLElement {
    * whose active field can no longer be edited closes. */
   _syncFields() {
     for (const field of this._fields) field.syncInputState();
-    const active = this._fields[this._range?.activeEndpoint === "end" ? 1 : 0];
+    const active = this._fields[this._activeEndpoint === "end" ? 1 : 0];
     if (this._open && active && !isEditable(active.input)) this.hide(false);
   }
 
@@ -669,10 +692,10 @@ export class DatePickerElement extends HTMLElement {
     // dispatching, so a preventDefault() from any listener, ancestors
     // included, is already known (§11.2).
     calendar._activationHost = (date, origin) => {
-      if (this._range) this._activateRange(date, origin);
+      if (this._rangeMode()) this._activateRange(date, origin);
       else this._activateValue(date);
     };
-    if (this._range) {
+    if (this._rangeMode()) {
       // Preview seams. Hover and keyboard only supply a candidate date; the
       // range machine decides what that candidate would produce.
       calendar.addEventListener("datefocus", (event) => this._onGridDateFocus(event), { signal });
@@ -713,10 +736,10 @@ export class DatePickerElement extends HTMLElement {
    */
   _activateRange(date, origin) {
     const calendar = this._calendar;
-    if (origin !== "user" || !this._range || !calendar) return;
+    if (origin !== "user" || !this._rangeMode() || !calendar) return;
     const editable = (/** @type {"start" | "end"} */ bound) => this._boundEditable(bound);
     // Click and keyboard share this one machine.
-    const result = this._range.activate(date, editable);
+    const result = projectRange(this._rangeState(), date, editable);
     if (result.status === "refused") {
       calendar.dispatchEvent(
         new CustomEvent("dateinvalid", {
@@ -741,9 +764,9 @@ export class DatePickerElement extends HTMLElement {
    */
   _activateRangeEndpoint(endpoint) {
     const calendar = this._calendar;
-    if (!this._range || !calendar) return;
-    this._range.focus(endpoint);
-    const target = this._boundCanonical(endpoint) || todayISO();
+    if (!this._rangeMode() || !calendar) return;
+    this._activeEndpoint = endpoint;
+    const target = this._fields[endpoint === "end" ? 1 : 0]?.canonical || todayISO();
     calendar.display = monthKey(target);
     // Roving-focus target only: `focusedDate` without a DOM focus move emits no
     // `datefocus`, so pointing the calendar at a bound never previews anything.
@@ -773,7 +796,7 @@ export class DatePickerElement extends HTMLElement {
       this._defer(() => this._calendar?.focusGrid());
       return;
     }
-    if (endpoint && endpoint !== this._range?.activeEndpoint) {
+    if (endpoint && endpoint !== this._activeEndpoint) {
       this._activateRangeEndpoint(endpoint);
       return;
     }
@@ -811,7 +834,7 @@ export class DatePickerElement extends HTMLElement {
   _onFieldKeyDown(endpoint, event) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (endpoint) this._range?.focus(endpoint);
+      if (endpoint) this._activeEndpoint = endpoint;
       if (this._open) {
         // Chromium drops script-initiated focus changes made during keydown
         // dispatch; defer to a macrotask so the grid can take keyboard focus.
@@ -827,7 +850,7 @@ export class DatePickerElement extends HTMLElement {
 
   /** @param {"" | "start" | "end"} endpoint @param {FocusEvent} event */
   _onFieldFocus(endpoint, event) {
-    if (endpoint) this._range?.focus(endpoint);
+    if (endpoint) this._activeEndpoint = endpoint;
     // Opening on focus never steals focus: the user can start typing
     // immediately (DECISIONS D4). Programmatic focus restores are guarded
     // through _suppressFocusOpen and the relatedTarget containment check.
@@ -850,11 +873,13 @@ export class DatePickerElement extends HTMLElement {
    * both bounds at once (`10` then `5` commits `start 10 -> 5` together with
    * `end "" -> 10`); writing bound by bound would expose an intermediate
    * inverted pair. Synthetic `input`/`change` stay on the bounds that moved.
+   * The fields hold the pair, the picker the bound the workflow moved to.
    * @param {import("./date-range.js").RangeTransition} transition
    */
   _applyRangeTransition(transition) {
     const fields = this._fields;
-    if (!fields || !this._range || transition.status === "refused") return;
+    if (!this._rangeMode() || transition.status === "refused") return;
+    this._activeEndpoint = transition.activeEndpoint;
     /** @type {import("./date-field.js").DateFieldController[]} */
     const moved = [];
     for (const which of transition.changedEndpoints) {
@@ -884,14 +909,14 @@ export class DatePickerElement extends HTMLElement {
    */
   _setPreview(date) {
     const calendar = this._calendar;
-    if (!calendar || !this._range || !this._open) return;
+    if (!calendar || !this._rangeMode() || !this._open) return;
     // Same decision as the activation (§11.1): a day that is disabled, or whose
     // month is not loaded yet, must not promise a band the pick would not commit.
     const candidate = isDate(date) && calendar._availability(date) === "enabled" ? date : "";
     // pointerover bubbles from cell children; a repeated candidate repaints
     // nothing, because the calendar only writes what changed.
     const preview = candidate
-      ? this._range.previewRange(candidate, (bound) => this._boundEditable(bound))
+      ? previewRange(this._rangeState(), candidate, (bound) => this._boundEditable(bound))
       : null;
     if (!preview) {
       this._clearPreview();
@@ -961,7 +986,8 @@ export class DatePickerElement extends HTMLElement {
     calendar.dateState = this._dateState;
     calendar.renderDay = this._renderDay;
     calendar.isDateDisabled = this._isDateDisabled;
-    if (!this._range && this._value) calendar._syncHostValue(this._value);
+    const value = this._singleField()?.canonical;
+    if (value) calendar._syncHostValue(value);
     if (panel) panel.setAttribute("aria-label", this.messages.calendar);
   }
 
@@ -999,20 +1025,20 @@ export class DatePickerElement extends HTMLElement {
   /** @param {string} value @param {{emit?:boolean,format?:boolean,reflect?:boolean,moveDisplay?:boolean}} [options] */
   _setValue(value, options = {}) {
     if (value && !isDate(value)) throw new TypeError(`Invalid date-picker value: ${value}`);
-    const previous = this._value;
-    this._value = value || "";
-    if (options.reflect !== false) this._reflectValue(this._value);
+    const next = value || "";
+    const previous = this._currentValue();
+    if (options.reflect !== false) this._reflectValue(next);
     const field = this._singleField();
-    field?.setCanonical(this._value, { format: options.format !== false });
+    field?.setCanonical(next, { format: options.format !== false });
     if (this._calendar) {
-      this._calendar._syncHostValue(this._value);
+      this._calendar._syncHostValue(next);
       // A background revalidation keeps the user's visible month and keyboard
       // target; only an explicit commit re-homes them onto the value.
-      if (this._value && options.moveDisplay !== false) this._calendar.focusedDate = this._value;
+      if (next && options.moveDisplay !== false) this._calendar.focusedDate = next;
     }
     this._refreshButtonLabel();
-    if (previous !== this._value) {
-      this._notify(this, new CustomEvent("valuechange", { detail: { value: this._value }, bubbles: true }));
+    if (previous !== next) {
+      this._notify(this, new CustomEvent("valuechange", { detail: { value: next }, bubbles: true }));
       if (options.emit && field) {
         this._notify(field.input, new Event("input", { bubbles: true }));
         this._notify(field.input, new Event("change", { bubbles: true }));
@@ -1104,16 +1130,13 @@ export class DatePickerElement extends HTMLElement {
    * @param {{emit?:boolean, format?:boolean, user?:boolean}} [options] @returns {boolean} */
   _setBound(which, value, options = {}) {
     const field = this._fields[which === "end" ? 1 : 0];
-    if (!this._range || !field) return false;
+    if (!this._rangeMode() || !field) return false;
     // User initiated picks must respect disabled/readonly bounds; reset,
     // explicit validation and programmatic assignments keep their own path.
     if (options.user === true && !isEditable(field.input)) return false;
     const next = value || "";
-    // The range model may already hold the target (a calendar activation moved
-    // it), so change detection reads the field canonical, not the model.
     const previous = field.canonical;
     field.setCanonical(next, { format: options.format !== false });
-    this._range.setBound(which, next);
     const changed = previous !== next;
     if (changed) {
       this._syncHighlight();
@@ -1134,8 +1157,7 @@ export class DatePickerElement extends HTMLElement {
   /** Atomic pair update: canonical + visible + hidden before one event.
    * @param {string} start @param {string} end @param {{emit?:boolean, format?:boolean}} [options] */
   _setRange(start, end, options = {}) {
-    if (!this._range) return;
-    this._range.setPair({ start: start || "", end: end || "" });
+    if (!this._rangeMode()) return;
     this._fields[0].setCanonical(start || "", { format: options.format !== false });
     this._fields[1].setCanonical(end || "", { format: options.format !== false });
     this._syncHighlight();
@@ -1144,29 +1166,18 @@ export class DatePickerElement extends HTMLElement {
     if (options.emit !== false) this._emitRangeChange();
   }
 
-  /** @param {"start" | "end"} which */
-  _boundCanonical(which) {
-    return this._range ? (which === "end" ? this._range.end : this._range.start) : "";
-  }
-
   _emitRangeChange() {
-    if (!this._range) return;
-    this._notify(this, new CustomEvent("rangechange", { detail: { ...this._range.range }, bubbles: true }));
-  }
-
-  /** Displayable projection of the business range. An inverted or start-less
-   * pair shows no misleading band. @returns {{start:string, end:string}} */
-  _displayRange() {
-    return this._range ? this._range.displayableRange : { start: "", end: "" };
+    this._notify(this, new CustomEvent("rangechange", { detail: this._rangeValue(), bubbles: true }));
   }
 
   /** Put the committed range back on the calendar band, dropping any
    * projection currently shown over it. */
   _syncHighlight() {
-    if (!this._calendar || !this._range) return;
+    if (!this._calendar || !this._rangeMode()) return;
     this._previewDate = "";
     this._calendar.removeAttribute("data-range-preview");
-    this._calendar.highlightedRange = this._displayRange();
+    // An inverted or start-less pair shows no misleading band.
+    this._calendar.highlightedRange = displayableRange(this._rangeValue());
   }
 
   /**
@@ -1261,10 +1272,10 @@ export class DatePickerElement extends HTMLElement {
    * the field itself. @param {Event} event */
   _isCurrent(event) {
     if (!(event instanceof CustomEvent)) return true;
-    if (event.type === "valuechange") return event.detail.value === this._value;
+    if (event.type === "valuechange") return event.detail.value === this._currentValue();
     if (event.type === "rangechange") {
-      const range = this._range?.range;
-      return Boolean(range && range.start === event.detail.start && range.end === event.detail.end);
+      const range = this._rangeValue();
+      return range.start === event.detail.start && range.end === event.detail.end;
     }
     return true;
   }
@@ -1287,9 +1298,10 @@ export class DatePickerElement extends HTMLElement {
   /** Recommit the whole picker from the native defaults a form reset restored. */
   _restoreDefault() {
     const [first, second] = this._fields.map((field) => field.restoreDefault());
-    if (this._range) this._setRange(first, second || "");
+    if (this._rangeMode()) this._setRange(first, second || "");
     else this._setValue(first, { emit: false, format: true });
-    const target = (this._range ? this._range.start : this._value) || todayISO();
+    // The value, or the range start.
+    const target = this._fields[0]?.canonical || todayISO();
     if (this._calendar) {
       this._calendar.display = monthKey(target);
       this._calendar.focusedDate = target;
@@ -1341,8 +1353,8 @@ export class DatePickerElement extends HTMLElement {
    * first pick), else the other one, if editable.
    * @returns {"" | "start" | "end"} */
   _resolveRangeEndpoint() {
-    if (!this._range) return "";
-    const preferred = this._range.activeEndpoint || "start";
+    if (!this._rangeMode()) return "";
+    const preferred = this._activeEndpoint || "start";
     if (this._boundEditable(preferred)) return preferred;
     const alternative = preferred === "end" ? "start" : "end";
     return this._boundEditable(alternative) ? alternative : "";
@@ -1383,7 +1395,7 @@ export class DatePickerElement extends HTMLElement {
     this._revalidateCurrent();
     // An inversion ends reported on "end". A programmatic time change
     // resyncs here too.
-    if (this._range) {
+    if (this._rangeMode()) {
       this._blameOrder("end");
     } else {
       this._revalidateTimeOrder("start");
@@ -1422,7 +1434,7 @@ export class DatePickerElement extends HTMLElement {
     } else {
       const input = single.input;
       if (!isEditable(input)) return;
-      const target = this._value || single.parse(input.value) || todayISO();
+      const target = single.canonical || single.parse(input.value) || todayISO();
       calendar.display = monthKey(target);
       calendar.focusedDate = target;
       // Popover convention: closing returns focus to the control that opened.
@@ -1478,7 +1490,7 @@ export class DatePickerElement extends HTMLElement {
     this._setExpanded(false);
     this._syncHighlight();
     if (restoreFocus) {
-      if (this._range) {
+      if (this._rangeMode()) {
         // Range owns a workflow: after a first pick the active bound moved, so
         // focus follows the bound rather than the original trigger.
         const endpoint = this._resolveRangeEndpoint();

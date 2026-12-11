@@ -152,7 +152,7 @@ Respect effective native state, not the raw property:
 
 Two product shapes cover the range cases:
 
-- `date-picker[range]` with `[data-range-start]`/`[data-range-end]` inputs shares ONE calendar surface. Each input is wrapped by a `DateFieldController` and the pair is driven by the `DateRangeController` in `date-range.js`. `DatePickerElement` stays a shell: range rules live in the controllers, not as `rangeStart`/`rangeEnd` branches in the class. `value` stays undefined/throws in range mode; `range` is the atomic API and the calendar shows only a displayable (ordered) range via `highlightedRange`.
+- `date-picker[range]` with `[data-range-start]`/`[data-range-end]` inputs shares ONE calendar surface. Each input is wrapped by a `DateFieldController`, which holds its bound's value (the only authority for the pair); the transitions are the pure `projectRange()` in `date-range.js`, shared by activation and preview. `DatePickerElement` stays a shell: range rules live in `date-range.js` and the field controllers, not as `rangeStart`/`rangeEnd` branches in the class. `value` stays undefined/throws in range mode; `range` is the atomic API and the calendar shows only a displayable (ordered) range via `highlightedRange`.
 - `linkDateRange(start, end)` keeps the external relationship for two independent pickers (U5).
 
 ## Language

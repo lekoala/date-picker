@@ -47,9 +47,7 @@ for (const path of [join(root, "date-calendar.d.ts"), join(root, "date-picker.d.
   let output = trimClassMembers(readFileSync(path, "utf8"));
   output = output.replace(/\/\/# sourceMappingURL=.*\n?$/, "");
   if (path.endsWith("date-picker.d.ts")) {
-    output = output
-      .replace('import { DateFieldController } from "./date-field.js";\n', "")
-      .replace('import { DateRangeController } from "./date-range.js";\n', "");
+    output = output.replace('import { DateFieldController } from "./date-field.js";\n', "");
   }
   if (path.endsWith("date-calendar.d.ts")) {
     output = output.replace('import { CalendarModel } from "./calendar-model.js";\n', "");
