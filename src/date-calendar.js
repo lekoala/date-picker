@@ -606,7 +606,12 @@ export class DateCalendarElement extends HTMLElement {
         for (const [date, state] of normalizeDateStates(payload)) this._sourceStates.set(date, state);
         this._loadedRanges.add(key);
         this.dispatchEvent(new CustomEvent("dateloadend", { detail: range, bubbles: true }));
-        if (rerender && this._connected && monthKey(this.display) === monthKey(display)) this.render(false);
+        // A load only changes availability: the grid is reprojected, never
+        // the header, so a year being typed keeps its text.
+        if (rerender && this._dom && this._connected && monthKey(this.display) === monthKey(display)) {
+          this._renderGrid(this._dom);
+          this._paint();
+        }
         return "loaded";
       } catch (error) {
         if (controller.signal.aborted) return "cancelled";

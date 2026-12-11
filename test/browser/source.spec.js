@@ -76,6 +76,28 @@ test("a day of a loaded month stays selectable while another month loads", async
   await expect(page.locator("#source-cal")).toHaveAttribute("value", "2026-09-28");
 });
 
+test("a load ending while the year is being typed keeps the typed text", async ({ page }) => {
+  await page.evaluate(async () => {
+    window.__fail = false;
+    window.__hang = true;
+    window.__loaded = false;
+    const calendar = document.getElementById("source-cal");
+    calendar.addEventListener("dateloadend", () => {
+      window.__loaded = true;
+    });
+    calendar.display = "2026-10";
+  });
+  const year = page.locator("#source-cal .dp-year-input");
+  await year.fill("202");
+  await page.evaluate(() => {
+    window.__hang = false;
+  });
+  await page.waitForFunction(() => window.__loaded);
+  // A load only changes availability: the header is not reprojected.
+  await expect(year).toHaveValue("202");
+  await expect(year).toBeFocused();
+});
+
 test("a failed source load blocks typed validation and the ISO submit value", async ({ page }) => {
   const hidden = page.locator('#source-picker input[type="hidden"][name="source-field"]');
   await page.fill("#source-date", "10/09/2026");
