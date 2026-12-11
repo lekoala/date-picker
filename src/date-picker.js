@@ -357,6 +357,10 @@ export class DatePickerElement extends HTMLElement {
     }
     if (name === "locale") this.#refreshLocale();
     if (name === "open-on-focus" || name === "placement") return;
+    if (name === "month-format") {
+      if (this.#calendar) this.#calendar.monthFormat = this.monthFormat;
+      return;
+    }
     if (name === "format-on-type") {
       this.#applyFormatOnType();
       return;
@@ -633,9 +637,8 @@ export class DatePickerElement extends HTMLElement {
    * is the one read at connect (§11.3). A cancelled reset restores nothing.
    * @param {AbortSignal} signal
    * @param {HTMLFormElement | null} form
-   * @param {() => void} restore
    */
-  #bindPopup(signal, form, restore) {
+  #bindPopup(signal, form) {
     this.ownerDocument.addEventListener(
       "pointerdown",
       (event) => {
@@ -651,7 +654,7 @@ export class DatePickerElement extends HTMLElement {
         this.hide(false);
         queueMicrotask(
           guard(signal, () => {
-            if (!event.defaultPrevented) restore();
+            if (!event.defaultPrevented) this.#operate(() => this.#restoreDefault());
           }),
         );
       },
@@ -709,7 +712,7 @@ export class DatePickerElement extends HTMLElement {
       calendar.addEventListener("pointerleave", () => this.#onGridPointerLeave(), { signal });
     }
     this.#bindRevalidation(calendar, signal);
-    this.#bindPopup(signal, this.#fields[0].input.form, () => this.#restoreDefault());
+    this.#bindPopup(signal, this.#fields[0].input.form);
   }
 
   /** @param {DateFieldController} field @param {InputEvent} event */
@@ -891,9 +894,12 @@ export class DatePickerElement extends HTMLElement {
     for (const which of transition.changedEndpoints) {
       const field = fields[which === "end" ? 1 : 0];
       const next = which === "end" ? transition.range.end : transition.range.start;
-      if (!field || field.canonical === next) continue;
-      field.setCanonical(next, { format: true });
-      moved.push(field);
+      if (!field) continue;
+      // Reselecting a bound accepts the pick over any draft. Only a
+      // canonical change contributes to the range and native notifications.
+      const changed = field.canonical !== next;
+      if (changed || field.isDirty) field.setCanonical(next, { format: true });
+      if (changed) moved.push(field);
     }
     this.#syncHighlight();
     this.#refreshButtonLabel();
@@ -1396,7 +1402,11 @@ export class DatePickerElement extends HTMLElement {
     // Wait for every date still unknown, one month at a time: the calendar
     // runs one load at a time and a newer load cancels the older one.
     const calendar = this.#calendar;
-    for (const date of this.#unknownDates()) {
+    for (const [index, date] of this.#unknownDates().entries()) {
+      // After waiting for the first bound, the other may have been replaced,
+      // disabled or covered by the first load. Never supersede a newer load
+      // for a date the current fields no longer need.
+      if (index > 0 && !this.#unknownDates().includes(date)) break;
       await calendar?.ensureDate(date);
       // Disconnected meanwhile: read, never write into a rebuilt instance.
       if (!session || session.signal.aborted) return nativeValidity();

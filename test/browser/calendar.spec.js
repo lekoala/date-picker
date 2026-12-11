@@ -13,6 +13,24 @@ test("fixed weeks is presentation while the inline calendar keeps one roving tab
   await expect(page.locator("#inline")).toHaveAttribute("value", "2026-09-10");
 });
 
+test("live bounds keep the roving target in the displayed month", async ({ page }) => {
+  const calendar = page.locator("#inline");
+  await calendar.evaluate((element) => {
+    element.display = "2026-09";
+    element.min = "2026-12-01";
+  });
+  const target = calendar.locator('.dp-day[tabindex="0"]');
+  await expect(target).toHaveAttribute("data-date", "2026-12-01");
+  await expect(calendar).toHaveAttribute("display", "2026-12");
+  await calendar.evaluate((element) => {
+    element.min = "";
+    element.max = "2026-08-31";
+  });
+  await expect(target).toHaveAttribute("data-date", "2026-08-31");
+  await expect(calendar).toHaveAttribute("display", "2026-08");
+  await expect(calendar).toHaveJSProperty("value", "2026-09-10");
+});
+
 test("a form reset keeps a standalone calendar's header on the displayed month", async ({ page }) => {
   const header = await page.evaluate(() => {
     const form = document.createElement("form");

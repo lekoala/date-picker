@@ -24,6 +24,14 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 
 ### Fixed
 
+- Range validation checks whether the second date still needs loading after the first request settles. Replacing the range no longer lets an obsolete request cancel the newly opened month's load.
+- Retyping a committed date that availability rules refuse keeps native submission blocked.
+- Form reset settles validity and the displayed month before `valuechange` or `rangechange`, so a listener can choose another month.
+- Changing `month-format` leaves the current draft uncommitted.
+- Reselecting a range bound's existing date replaces an invalid draft and restores the hidden ISO without emitting a redundant `rangechange`.
+- Changing `min` or `max` across months keeps the keyboard target in the displayed grid with one tab stop.
+- Navigating to a month while `ensureDate()` loads it now updates the visible cells and their accessible names when the load finishes.
+- Clicking an outside-month day preserves focus moved by a `datechange` listener.
 - Connecting a single picker adopts its initial value without dispatching `valuechange`, as range mode adopts its pair without `rangechange`; removing and reinserting a picker no longer reports its unchanged value.
 - A value cleared while detached (`value = ""` or `value=""`) is adopted on reconnect, instead of the input text the native field still shows restoring the previous date. A detached picker writes a clear as `value=""`, and an explicitly empty `value` attribute takes precedence over the input text.
 - `validate()` no longer moves a range order error to the end bound: it stays on the bound modified last.

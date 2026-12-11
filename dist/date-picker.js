@@ -1009,8 +1009,6 @@
       ]);
       this.#normalizeAttributes();
       this.#syncModel();
-      if (this.hasAttribute("display"))
-        this.#reflect("display", this.#model.display);
       upgradeProperties(this, ["focusedDate"]);
       this.#stopDefaultControlClasses = subscribeDefaultControlClasses(() => {
         if (usesDefaultControlClasses(this.#controlClasses))
@@ -1079,8 +1077,6 @@
         }
       }
       this.#syncModel();
-      if (name === "display" && this.hasAttribute("display"))
-        this.#reflect("display", this.#model.display);
       this.render();
     }
     #queueFocus(callback) {
@@ -1252,12 +1248,11 @@
           this.#model.setDisplay(clampDisplayMonth(attrDisplay, firstDay));
         } catch {}
       } else if (this.#model.value) {
-        this.#model.display = monthKey(this.#model.value);
         this.#model.focused = this.#model.value;
       }
-      this.#model.focused = this.#clamp(this.#model.focused);
-      if (!this.getAttribute("display"))
-        this.#model.display = monthKey(this.#model.focused);
+      this.#model.setFocused(this.#clamp(this.#model.focused));
+      if (this.hasAttribute("display"))
+        this.#reflect("display", this.#model.display);
     }
     #reflect(name, value) {
       this.#rendering = true;
@@ -1324,9 +1319,9 @@
         return true;
       if (!this.#connected)
         return false;
-      return await this.#loadDisplay(monthKey(date), false) === "loaded";
+      return await this.#loadDisplay(monthKey(date)) === "loaded";
     }
-    async#loadDisplay(display, rerender = true) {
+    async#loadDisplay(display) {
       if (!this.#source)
         return "loaded";
       const range = this.#range(display);
@@ -1361,7 +1356,7 @@
             this.#sourceStates.set(date, state);
           this.#loadedRanges.add(key);
           this.dispatchEvent(new CustomEvent("dateloadend", { detail: range, bubbles: true }));
-          if (rerender && this.#dom && this.#connected && monthKey(this.display) === monthKey(display)) {
+          if (this.#dom && this.#connected && this.display === display) {
             this.#renderGrid(this.#dom);
             this.#paint();
           }
@@ -1386,8 +1381,7 @@
     #setDisplay(display, options = {}) {
       const previous = this.#model.display;
       this.#model.setDisplay(clampDisplayMonth(display, this.firstDay));
-      this.#model.focused = this.#clamp(this.#model.focused);
-      this.#model.display = monthKey(this.#model.focused);
+      this.#model.setFocused(this.#clamp(this.#model.focused));
       this.#reflect("display", this.#model.display);
       if (this.#connected)
         this.render();
@@ -1718,8 +1712,12 @@
           const cells = week.map((date) => `<td class="dp-day" data-date="${date}"><span class="dp-day-number" aria-hidden="true">${Number(date.slice(8, 10))}</span><span class="dp-day-extra" aria-hidden="true"></span></td>`).join("");
           return `<tr>${weekNumber}${cells}</tr>`;
         }).join("");
-        if (dayFocused)
-          this.#queueFocus(() => this.focusGrid());
+        if (dayFocused) {
+          this.#queueFocus(() => {
+            if (this.ownerDocument.activeElement === this.ownerDocument.body)
+              this.focusGrid();
+          });
+        }
       }
       const min = this.min;
       const max = this.max;
@@ -2362,10 +2360,17 @@
       this.#formatEntry(event);
       const text = input.value.trim();
       const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
-      this.#status = text === canonical ? "clean" : "editing";
+      if (text === canonical) {
+        this.#status = "clean";
+        if (this.hidden)
+          this.hidden.value = this.canonical;
+        this.recheck();
+        return;
+      }
+      this.#status = "editing";
       if (this.hidden)
-        this.hidden.value = text === canonical ? this.canonical : "";
-      this.#setError(text && text !== canonical ? "invalidDate" : "");
+        this.hidden.value = "";
+      this.#setError(text ? "invalidDate" : "");
     }
     recheck() {
       if (this.#status !== "clean" || this.input.matches(":disabled"))
@@ -2757,6 +2762,11 @@
         this.#refreshLocale();
       if (name === "open-on-focus" || name === "placement")
         return;
+      if (name === "month-format") {
+        if (this.#calendar)
+          this.#calendar.monthFormat = this.monthFormat;
+        return;
+      }
       if (name === "format-on-type") {
         this.#applyFormatOnType();
         return;
@@ -2970,7 +2980,7 @@
       this.#refreshLocale();
       this.#refreshButtonLabel();
     }
-    #bindPopup(signal, form, restore) {
+    #bindPopup(signal, form) {
       this.ownerDocument.addEventListener("pointerdown", (event) => {
         if (!this.#open || event.composedPath().includes(this))
           return;
@@ -2980,7 +2990,7 @@
         this.hide(false);
         queueMicrotask(guard(signal, () => {
           if (!event.defaultPrevented)
-            restore();
+            this.#operate(() => this.#restoreDefault());
         }));
       }, { signal });
       this.addEventListener("keydown", (event) => this.#onEscape(event), { signal });
@@ -3024,7 +3034,7 @@
         calendar.addEventListener("pointerleave", () => this.#onGridPointerLeave(), { signal });
       }
       this.#bindRevalidation(calendar, signal);
-      this.#bindPopup(signal, this.#fields[0].input.form, () => this.#restoreDefault());
+      this.#bindPopup(signal, this.#fields[0].input.form);
     }
     #onFieldInput(field, event) {
       field.handleInput(event);
@@ -3146,10 +3156,13 @@
       for (const which of transition.changedEndpoints) {
         const field = fields[which === "end" ? 1 : 0];
         const next = which === "end" ? transition.range.end : transition.range.start;
-        if (!field || field.canonical === next)
+        if (!field)
           continue;
-        field.setCanonical(next, { format: true });
-        moved.push(field);
+        const changed = field.canonical !== next;
+        if (changed || field.isDirty)
+          field.setCanonical(next, { format: true });
+        if (changed)
+          moved.push(field);
       }
       this.#syncHighlight();
       this.#refreshButtonLabel();
@@ -3519,7 +3532,9 @@
           field.recheck();
       }
       const calendar = this.#calendar;
-      for (const date of this.#unknownDates()) {
+      for (const [index, date] of this.#unknownDates().entries()) {
+        if (index > 0 && !this.#unknownDates().includes(date))
+          break;
         await calendar?.ensureDate(date);
         if (!session || session.signal.aborted)
           return nativeValidity();
