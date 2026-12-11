@@ -1474,10 +1474,22 @@
       }));
     }
     previousMonth() {
+      if (!this._canStepMonth(-1))
+        return this.display;
       return this._setDisplay(stepMonthKey(this.display, -1) ?? this.display);
     }
     nextMonth() {
+      if (!this._canStepMonth(1))
+        return this.display;
       return this._setDisplay(stepMonthKey(this.display, 1) ?? this.display);
+    }
+    _canStepMonth(amount) {
+      const target = stepMonthKey(this.display, amount);
+      if (target === null)
+        return false;
+      if (amount < 0)
+        return !this.min || target >= monthKey(this.min);
+      return !this.max || target <= monthKey(this.max);
     }
     focusDate(date, options = {}) {
       if (!isDate(date))
@@ -1754,10 +1766,8 @@
       const boundMax = this.max;
       const minMonth = boundMin ? monthKey(boundMin) : "";
       const maxMonth = boundMax ? monthKey(boundMax) : "";
-      const prevKey = stepMonthKey(display, -1);
-      const nextKey = stepMonthKey(display, 1);
-      const prevDisabled = Boolean(minMonth && prevKey !== null && prevKey < minMonth);
-      const nextDisabled = Boolean(maxMonth && nextKey !== null && nextKey > maxMonth);
+      const prevDisabled = !this._canStepMonth(-1);
+      const nextDisabled = !this._canStepMonth(1);
       const minYearAttr = ` min="${this.min ? Number(this.min.slice(0, 4)) : 1}"`;
       const maxYearAttr = ` max="${this.max ? Number(this.max.slice(0, 4)) : 9999}"`;
       const showWeeks = this.showWeekNumbers && this.firstDay === 1;
@@ -1815,8 +1825,8 @@
         <div class="dp-calendar-header">
           ${yearFirst ? yearControl : monthControl}
           ${yearFirst ? monthControl : yearControl}
-          <button type="button" class="dp-nav dp-prev ${navClass}" data-calendar-action="previous" aria-label="${escapeHtml(this.messages.previousMonth)}"${prevDisabled ? " disabled" : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg></button>
-          <button type="button" class="dp-nav dp-next ${navClass}" data-calendar-action="next" aria-label="${escapeHtml(this.messages.nextMonth)}"${nextDisabled ? " disabled" : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg></button>
+          <button type="button" class="dp-nav dp-prev ${navClass}" data-calendar-action="previous" aria-label="${escapeHtml(this.messages.previousMonth)}"${prevDisabled ? ' aria-disabled="true"' : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg></button>
+          <button type="button" class="dp-nav dp-next ${navClass}" data-calendar-action="next" aria-label="${escapeHtml(this.messages.nextMonth)}"${nextDisabled ? ' aria-disabled="true"' : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg></button>
         </div>
         <table id="${gridId}" class="dp-grid" role="grid" aria-labelledby="${headingId}">
           <thead><tr>${weekHeader}${dayHeaders}</tr></thead>

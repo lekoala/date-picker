@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The previous/next month buttons no longer drop keyboard focus on `<body>` when they reach `min`/`max`: they use `aria-disabled` instead of native `disabled`, stay focusable and announced as unavailable, and ignore Enter, Space and clicks. `previousMonth()`/`nextMonth()` share the same rule, so a call at the bound no longer moves `focusedDate`.
 - Submission name authority: assigning an empty `name` to an enhanced visible input (`input.name = ""`) now removes the hidden field's name instead of leaving the old name submitting; teardown restores the current (possibly cleared) submission name and clears generated custom validity, `placeholder` and `inputmode`, returning the input to native fallback.
 - A typed commit that settles after its field was disabled or made readonly is dropped instead of changing the canonical value; `validate()` still applies on readonly fields but never onto a field disabled while in flight (including the automatic revalidation after a source load).
 - Form reset in range mode now follows each bound's own form: when only one bound's form resets, only that bound restores its default; a cancelled reset restores nothing, and pending commits on affected fields are invalidated immediately.

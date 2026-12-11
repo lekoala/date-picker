@@ -690,6 +690,36 @@ test("constraints disable prev/next and dim them visually", async ({ page }) => 
   await expect(page.locator("#inline .dp-prev")).toHaveCSS("opacity", "1");
 });
 
+test("a month button reaching its bound keeps focus and becomes inert", async ({ page }) => {
+  const calendar = page.locator("#constrained");
+  const next = page.locator("#constrained .dp-next");
+  await calendar.evaluate((element) => {
+    element.max = "2026-10-31";
+    element.focusedDate = "2026-09-10";
+  });
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect(calendar).toHaveAttribute("display", "2026-10");
+  // The button that reached the bound keeps keyboard focus: it is announced
+  // as unavailable instead of being removed from the focus order.
+  await expect(next).toBeFocused();
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  expect(await next.evaluate((button) => /** @type {HTMLButtonElement} */ (button).disabled)).toBe(false);
+  const focusedDate = await calendar.evaluate((element) => element.focusedDate);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await expect(next).toBeFocused();
+  // Playwright treats aria-disabled as not actionable; a real pointer click
+  // on the inert button is exactly what is under test. Focus is not asserted
+  // after it: WebKit never focuses a clicked button, enabled or not.
+  await next.click({ force: true });
+  await expect(calendar).toHaveAttribute("display", "2026-10");
+  // An inert bound moves nothing, not even the keyboard target.
+  expect(await calendar.evaluate((element) => element.focusedDate)).toBe(focusedDate);
+  await expect(next).toHaveCSS("opacity", "0.45");
+  await expect(next).toHaveCSS("cursor", "not-allowed");
+});
+
 test("weekends can be disabled without disappearing from keyboard navigation", async ({ page }) => {
   const saturday = page.locator('#constrained .dp-day[data-date="2026-09-05"]');
   await expect(saturday).toHaveAttribute("aria-disabled", "true");
