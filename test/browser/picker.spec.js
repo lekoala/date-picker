@@ -335,19 +335,6 @@ test("range linkage updates reciprocal effective bounds", async ({ page }) => {
   await expect(page.locator("#end-picker")).toHaveAttribute("min", "2026-09-12");
 });
 
-test("linkDateRange adopts author bounds changed after linking", async ({ page }) => {
-  await page.evaluate(() => {
-    document.getElementById("end-picker").min = "2026-10-01";
-    document.getElementById("start-picker").value = "2026-09-12";
-  });
-  // The author base (2026-10-01) wins over the induced bound (2026-09-12).
-  await expect(page.locator("#end-picker")).toHaveAttribute("min", "2026-10-01");
-  await page.evaluate(() => {
-    document.getElementById("start-picker").value = "2026-10-05";
-  });
-  await expect(page.locator("#end-picker")).toHaveAttribute("min", "2026-10-05");
-});
-
 test("explicit validate rechecks constraints on an already-selected value", async ({ page }) => {
   await expect(page.locator("#simple-picker")).toHaveAttribute("value", "2026-09-06");
   await page.evaluate(() => {

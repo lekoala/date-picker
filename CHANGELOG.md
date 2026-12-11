@@ -30,7 +30,6 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 - Clicking an outside-month day on a standalone `<date-calendar>` now renders the navigated month coherently (heading, display, selection and the single roving tab stop agree), including when the activation is cancelled.
 - Arrow/Page keys at the canonical edges (`0001-01-01`, `9999-12-31`) are consumed without throwing, and a clamped `display` set by attribute is reflected back to the attribute.
 - The Intl date adapter now pads years below 1000 to four digits in the locale's digits, so every canonical year round-trips through `format`/`parse`; the parser still requires a four-digit year.
-- `linkDateRange` adopts author bounds changed after linking instead of overwriting them, and cleanup no longer clobbers an author change made since the last sync.
 - A resolved but malformed source payload (non-object, or a non-object `dates` member) fails closed like a failed load instead of authorizing dates; entries keyed by invalid dates are skipped during normalization.
 - `dates.daysInMonth` rejects out-of-range components with a `RangeError` instead of answering silently.
 - `<date-calendar>` paints the new selection before dispatching `datechange`/`change`, so a value assigned by a listener during those events is the final painted selection instead of being overpainted by the activation.

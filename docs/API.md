@@ -372,7 +372,7 @@ The business range may be temporarily incomplete or inverted; `calendar.highligh
 const cleanup = linkDateRange(startPicker, endPicker);
 ```
 
-Keeps effective start/end bounds synchronized and revalidates both inputs. Returns an idempotent-style cleanup function (call once to detach the relationship).
+Keeps effective start/end bounds synchronized and revalidates both inputs. Returns a cleanup function: call it once to detach the relationship.
 
 Constraint ownership: the `start.max` and `end.min` present at link time are the base bounds. While linked, the link owns those two properties. To change one of them, call the cleanup, change it and link again. Cleanup restores the base bounds.
 
