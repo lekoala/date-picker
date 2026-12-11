@@ -131,6 +131,8 @@ Accepted payloads are deliberately simple:
 
 Business metadata is not interpreted by the core. Consumers can add visual content without replacing the grid cell or its accessibility semantics:
 
+Loading availability is the only asynchronous work. Activation stays synchronous: a day whose month is not loaded yet is not activated and the pick is never replayed later. Load it explicitly with `await calendar.ensureDate(date)` before a programmatic `calendar.activateDate(date)`. In the picker, a typed date whose month is still unknown stays pending and is revalidated from the current text when the load ends.
+
 ```js
 calendar.renderDay = (_date, state) => {
   if (!state.morning && !state.afternoon) return "";
