@@ -149,23 +149,27 @@ test("a source reload during range navigation keeps the visible month", async ({
   await expect(page.locator("#range-picker date-calendar")).toHaveAttribute("display", "2026-10");
 });
 
-test("a typed commit pending at disconnect cannot corrupt the reconnected range", async ({ page }) => {
+test("a draft pending at disconnect never writes into the reconnected range", async ({ page }) => {
   const state = await page.evaluate(async () => {
     const picker = document.getElementById("range-picker");
     const input = /** @type {HTMLInputElement} */ (document.getElementById("start-date"));
+    window.__hang = true;
+    picker.source = window.__source;
     const events = [];
     picker.addEventListener("rangechange", (event) => events.push({ ...event.detail }));
-    input.value = "";
+    input.value = "12/10/2026";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("blur"));
+    const pending = input.validationMessage;
     const parent = picker.parentNode;
     const next = picker.nextSibling;
     picker.remove();
     parent.insertBefore(picker, next);
     picker.range = { start: "2026-09-20", end: "2026-09-25" };
-    await Promise.resolve();
-    await Promise.resolve();
+    window.__hang = false;
+    await new Promise((resolve) => setTimeout(resolve, 100));
     return {
+      pending,
       range: picker.range,
       startText: input.value,
       hiddenStart: picker.querySelector('input[type="hidden"][name="arrival"]')?.value,
@@ -173,6 +177,7 @@ test("a typed commit pending at disconnect cannot corrupt the reconnected range"
       events,
     };
   });
+  expect(state.pending).toBe("Checking date availability…");
   expect(state.range).toEqual({ start: "2026-09-20", end: "2026-09-25" });
   expect(state.startText).toBe("20/09/2026");
   expect(state.hiddenStart).toBe("2026-09-20");

@@ -866,6 +866,7 @@
     invalidDate: "Enter a valid date",
     outOfRangeDate: "Date outside the allowed range",
     unavailableDate: "This date is unavailable",
+    checkingDate: "Checking date availability…",
     formatHint: "Format",
     week: "Week",
     rangeStart: "Range start",
@@ -2255,15 +2256,13 @@
       this._generatedMaxLength = null;
       this.hidden = null;
       this.canonical = "";
-      this._dirty = false;
-      this._commitId = 0;
+      this.status = "clean";
       this._validityMessage = "";
       this._ariaInvalidOwned = false;
-      this._session = createSession();
       this._originalName = input.getAttribute("name") || "";
       this._attributeObserver = null;
       this.onAttributesChanged = null;
-      this.confirm = null;
+      this.availability = null;
       this._generatedDefault = null;
     }
     setLocale(locale) {
@@ -2343,11 +2342,16 @@
         this.hidden.disabled = input.disabled;
       }
     }
-    dirty() {
-      this._commitId++;
-    }
     get isDirty() {
-      return this._dirty;
+      if (this.status !== "clean")
+        return true;
+      const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
+      return this.input.value.trim() !== canonical;
+    }
+    draftDate() {
+      const text = this.input.value.trim();
+      const parsed = text ? this.adapter.parse(text) : "";
+      return parsed && isDate(parsed) ? parsed : "";
     }
     _formatEntry(event) {
       if (!this.formatOnType || event?.isComposing)
@@ -2405,15 +2409,14 @@
       this._formatEntry(event);
       const text = input.value.trim();
       const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
-      this.dirty();
       if (text === canonical) {
-        this._dirty = false;
+        this.status = "clean";
         if (this.hidden)
           this.hidden.value = this.canonical;
         this.setValidity("");
         return;
       }
-      this._dirty = true;
+      this.status = "editing";
       if (this.hidden)
         this.hidden.value = "";
       if (!text) {
@@ -2427,53 +2430,44 @@
       this._ariaInvalidOwned = Boolean(message && options.announce);
       setInputValidity(this.input, message, options);
     }
-    async commit(options = {}) {
+    commit(options = {}) {
       const input = this.input;
-      const commitId = ++this._commitId;
-      const session = this._session;
-      if (session.signal.aborted)
-        return { status: "stale", commitId };
-      if (input.matches(":disabled"))
-        return { status: "stale", commitId };
+      if (input.matches(":disabled") || options.user && !isEditable(input))
+        return { status: "skip" };
       const text = input.value.trim();
       if (!text) {
         this.setValidity("");
-        return { status: "clear", value: "", commitId };
+        return { status: "clear", value: "" };
       }
       const parsed = this.adapter.parse(text);
-      if (!parsed) {
+      if (!parsed)
+        return this._fail(this.messages.invalidDate);
+      const answer = this.availability?.(parsed) ?? { status: "enabled" };
+      if (answer.status === "unknown" && options.unknown !== "unavailable") {
         if (this.hidden)
           this.hidden.value = "";
-        this.setValidity(this.messages.invalidDate, { announce: true });
-        return { status: "invalid", commitId };
+        this.setValidity(this.messages.checkingDate);
+        this.status = "pending";
+        return { status: "pending", date: parsed };
       }
-      if (this.confirm) {
-        const result = await this.confirm(parsed, options);
-        if (session.signal.aborted || commitId !== this._commitId) {
-          return { status: "stale", commitId };
-        }
-        if (input.matches(":disabled") || options.user && !isEditable(input)) {
-          return { status: "stale", commitId };
-        }
-        if (!result?.ok) {
-          if (this.hidden)
-            this.hidden.value = "";
-          this.setValidity(result?.message || this.messages.unavailableDate, { announce: true });
-          return { status: "invalid", commitId };
-        }
+      if (answer.status !== "enabled") {
+        return { ...this._fail(answer.message || this.messages.unavailableDate), date: parsed };
       }
-      return { status: "ok", value: parsed, commitId };
+      return { status: "ok", value: parsed, date: parsed };
     }
-    isCommitCurrent(commitId) {
-      return commitId === this._commitId;
+    _fail(message) {
+      if (this.hidden)
+        this.hidden.value = "";
+      this.setValidity(message, { announce: true });
+      this.status = "invalid";
+      return { status: "invalid" };
     }
     setCanonical(value, options = {}) {
       const next = value || "";
       if (next && !isDate(next))
         throw new TypeError(`Invalid date-picker value: ${next}`);
-      this.dirty();
       this.canonical = next;
-      this._dirty = false;
+      this.status = "clean";
       if (this.hidden)
         this.hidden.value = next;
       if (options.format !== false)
@@ -2487,8 +2481,7 @@
       return parsed && isDate(parsed) ? parsed : "";
     }
     teardown() {
-      this.dirty();
-      this._session.abort();
+      this.status = "clean";
       this._attributeObserver?.disconnect();
       this._attributeObserver = null;
       if (this._validityMessage && this.input.validationMessage === this._validityMessage) {
@@ -2673,8 +2666,11 @@
       this._discoverTimeFields();
       this._field = new DateFieldController(input, { messages: this.messages, locale: this.locale });
       this._configureField(this._field);
-      this._field.onAttributesChanged = () => this._syncInputState();
-      this._field.confirm = (date, options) => this._confirmDate(date, options);
+      this._field.onAttributesChanged = () => {
+        this._syncInputState();
+        this._revalidateCurrent();
+      };
+      this._field.availability = (date) => this._availabilityOf(date);
       this._field.setupFormValue();
       this._build();
       this._syncInputState();
@@ -2736,8 +2732,11 @@
       ];
       for (const field of this._fields) {
         this._configureField(field);
-        field.onAttributesChanged = () => this._syncRangeFields();
-        field.confirm = (date, options) => this._confirmDate(date, options);
+        field.onAttributesChanged = () => {
+          this._syncRangeFields();
+          this._revalidateCurrent();
+        };
+        field.availability = (date) => this._availabilityOf(date);
         field.setupFormValue();
       }
       this._build();
@@ -3147,8 +3146,6 @@
         if (!affected.length)
           return;
         this.hide(false);
-        for (const entry of affected)
-          entry.field?.dirty();
         queueMicrotask(guard(signal, () => {
           if (event.defaultPrevented)
             return;
@@ -3174,8 +3171,8 @@
       input.addEventListener("input", (event) => {
         this._field?.handleInput(event);
       }, { signal });
-      input.addEventListener("change", () => void this._commitText(false), { signal });
-      input.addEventListener("blur", () => void this._commitText(false), { signal });
+      input.addEventListener("change", () => this._commitTyped(0), { signal });
+      input.addEventListener("blur", () => this._commitTyped(0), { signal });
       input.addEventListener("focus", (event) => {
         if (!this.openOnFocus || this._suppressFocusOpen)
           return;
@@ -3210,12 +3207,11 @@
       calendar._activationHost = (date) => {
         if (!this._input || !isEditable(this._input))
           return;
-        this._field?.dirty();
         this._setValue(date, { emit: true, format: true });
         this.hide(false);
         this._restoreFocus();
       };
-      calendar.addEventListener("dateloadend", () => void this.validate(), { signal });
+      this._bindRevalidation(calendar, signal);
       this._bindPopup(signal, [{ input: this._input, bound: "", field: this._field }], () => this._restoreDefault());
     }
     _bindRange() {
@@ -3234,8 +3230,8 @@
           if (!field.isDirty)
             this._revalidateRange(endpoint);
         }, { signal });
-        field.input.addEventListener("change", () => void this._commitFieldText(endpoint), { signal });
-        field.input.addEventListener("blur", () => void this._commitFieldText(endpoint), { signal });
+        field.input.addEventListener("change", () => this._commitTyped(index), { signal });
+        field.input.addEventListener("blur", () => this._commitTyped(index), { signal });
         field.input.addEventListener("focus", (event) => this._onFieldFocus(endpoint, event), { signal });
         field.input.addEventListener("keydown", (event) => this._onFieldKeyDown(endpoint, event), { signal });
       }
@@ -3271,7 +3267,7 @@
       calendar.addEventListener("datefocus", (event) => this._onGridDateFocus(event), { signal });
       calendar.addEventListener("pointerover", (event) => this._onGridPointerOver(event), { signal });
       calendar.addEventListener("pointerleave", () => this._onGridPointerLeave(), { signal });
-      calendar.addEventListener("dateloadend", () => void this.validate(), { signal });
+      this._bindRevalidation(calendar, signal);
       this._bindPopup(signal, (this._fields || []).map((field, index) => ({
         input: field.input,
         bound: index === 1 ? "end" : "start",
@@ -3555,81 +3551,83 @@
         }
       }
     }
-    async _confirmDate(date, options = {}) {
+    _availabilityOf(date) {
       const calendar = this._calendar;
       if (!calendar)
-        return { ok: true };
-      if (options.moveDisplay !== false) {
-        const display = monthKey(date);
+        return { status: "enabled" };
+      const status = calendar._availability(date);
+      if (status !== "disabled")
+        return { status };
+      const outsideBounds = Boolean(calendar.min && compareDates(date, calendar.min) < 0) || Boolean(calendar.max && compareDates(date, calendar.max) > 0);
+      return { status, message: outsideBounds ? this.messages.outOfRangeDate : this.messages.unavailableDate };
+    }
+    _fieldEntries() {
+      if (this._rangeMode()) {
+        return (this._fields || []).map((field, index) => ({
+          field,
+          which: index === 1 ? "end" : "start",
+          index
+        }));
+      }
+      return this._field ? [{ field: this._field, which: "", index: 0 }] : [];
+    }
+    _commitEntry(entry, options = {}) {
+      const { field, which, index } = entry;
+      const result = field.commit(options);
+      const calendar = this._calendar;
+      if (options.user && result.date && calendar) {
+        const display = monthKey(result.date);
         if (calendar.display !== display)
           calendar.display = display;
+        if (result.status === "pending")
+          calendar.ensureDate(result.date);
       }
-      const confirmed = await calendar.ensureDate(date);
-      const state = calendar.getDateState(date);
-      if (!confirmed)
-        return { ok: false, message: this.messages.unavailableDate };
-      if (state.disabled) {
-        const outsideBounds = Boolean(calendar.min && compareDates(date, calendar.min) < 0) || Boolean(calendar.max && compareDates(date, calendar.max) > 0);
-        return {
-          ok: false,
-          message: outsideBounds ? this.messages.outOfRangeDate : this.messages.unavailableDate
-        };
+      if (result.status === "invalid" || result.status === "pending") {
+        if (which)
+          this._orderTags.delete(index);
+        return;
       }
-      return { ok: true };
+      if (result.status !== "ok" && result.status !== "clear")
+        return;
+      const value = result.value || "";
+      const format = result.status === "ok";
+      if (which)
+        this._setBound(which, value, { format });
+      else
+        this._setValue(value, { format, moveDisplay: options.user === true });
     }
-    async _awaitFieldCommit(field, options = {}) {
-      const session = this._session;
-      if (!session)
-        return null;
-      const result = await field.commit(options);
-      if (session.signal.aborted || !field.isCommitCurrent(result.commitId))
-        return null;
-      if (options.user ? !isEditable(field.input) : field.input.matches(":disabled"))
-        return null;
-      return result;
+    _commitTyped(index) {
+      const entry = this._fieldEntries()[index];
+      if (entry?.field.isDirty)
+        this._commitEntry(entry, { user: true });
     }
-    async _commitText(emit, options = {}) {
-      const field = this._field;
-      if (!field)
-        return false;
-      if (!options.force && !field.isDirty)
-        return false;
-      const result = await this._awaitFieldCommit(field, { ...options, user: !options.force });
-      if (!result || result.status === "stale" || result.status === "invalid")
-        return false;
-      if (!field.isCommitCurrent(result.commitId))
-        return false;
-      if (options.force ? field.input.matches(":disabled") : !isEditable(field.input))
-        return false;
-      this._setValue(result.value || "", {
-        emit,
-        format: result.status === "ok",
-        moveDisplay: options.moveDisplay
-      });
-      return true;
+    _recheckCommitted(entry) {
+      const { field, which, index } = entry;
+      if (field.status !== "clean" || field.input.matches(":disabled"))
+        return;
+      if (which && this._orderTags.has(index))
+        return;
+      const answer = field.canonical ? this._availabilityOf(field.canonical) : null;
+      if (answer?.status === "disabled")
+        field.setValidity(answer.message, { announce: true });
+      else if (field.input.validity.customError)
+        field.setValidity("");
     }
-    async _commitFieldText(which) {
-      const fields = this._fields;
-      if (!fields)
-        return false;
-      const index = which === "end" ? 1 : 0;
-      const field = fields[index];
-      if (!field?.isDirty)
-        return false;
-      const result = await this._awaitFieldCommit(field, { user: true });
-      if (!result || result.status === "stale")
-        return false;
-      if (!field.isCommitCurrent(result.commitId) || !isEditable(field.input))
-        return false;
-      if (result.status === "invalid") {
-        this._orderTags.delete(index);
-        return false;
+    _revalidateCurrent(failed) {
+      for (const entry of this._fieldEntries()) {
+        const { field } = entry;
+        if (field.status === "pending") {
+          const date = field.draftDate();
+          const lost = Boolean(failed && date && compareDates(date, failed.start) >= 0 && compareDates(date, failed.end) <= 0);
+          this._commitEntry(entry, { unknown: lost ? "unavailable" : "pending" });
+        } else {
+          this._recheckCommitted(entry);
+        }
       }
-      return this._setBound(which, result.value || "", {
-        emit: false,
-        user: true,
-        format: result.status === "ok"
-      });
+    }
+    _bindRevalidation(calendar, signal) {
+      calendar.addEventListener("dateloadend", () => this._revalidateCurrent(), { signal });
+      calendar.addEventListener("dateloaderror", (event) => this._revalidateCurrent(event.detail), { signal });
     }
     _setBound(which, value, options = {}) {
       if (!this._range)
@@ -3762,22 +3760,6 @@
       }
       this.validate();
     }
-    async _validateRangeBound(session, field, index) {
-      const result = await field.commit({ moveDisplay: false });
-      if (!session || session.signal.aborted)
-        return false;
-      if (!field.isCommitCurrent(result.commitId))
-        return true;
-      if (field.input.matches(":disabled"))
-        return true;
-      if (result.status === "invalid")
-        this._orderTags.delete(index);
-      if (result.status === "ok" || result.status === "clear") {
-        const which = index === 1 ? "end" : "start";
-        this._setBound(which, result.value || "", { format: result.status === "ok" });
-      }
-      return true;
-    }
     _restoreRangeBound(which) {
       if (!this._fields || !this._range || !which)
         return;
@@ -3789,7 +3771,7 @@
         this._calendar.display = monthKey(target);
         this._calendar.focusedDate = target;
       }
-      this._validateRangeBound(this._session, this._fields[index], index);
+      this._recheckCommitted({ field: this._fields[index], which, index });
     }
     _restoreRangeDefault() {
       if (!this._fields)
@@ -3842,34 +3824,52 @@
       return "";
     }
     async validate() {
-      const session = this._session;
-      if (this._rangeMode()) {
-        const fields = this._fields;
-        if (!fields)
-          return true;
-        for (const [index, field] of fields.entries()) {
-          if (!await this._validateRangeBound(session, field, index)) {
-            return fields.every((field) => field.input.checkValidity());
-          }
-        }
-        this._revalidateRange("start");
-        this._revalidateRange("end");
-        return fields.every((field) => field.input.checkValidity());
-      }
-      const input = this._field?.input;
-      if (!input) {
+      const entries = this._fieldEntries();
+      if (!entries.length) {
         const dateInputs = this.hasAttribute("range") ? this.querySelectorAll(":scope > input[data-range-start], :scope > input[data-range-end]") : [this.querySelector(SINGLE_DATE_INPUT_SELECTOR)].filter(Boolean);
         const timeInputs = this.querySelectorAll(":scope > input[type=time][data-time-start], :scope > input[type=time][data-time-end]");
         return [...dateInputs, ...timeInputs].every((candidate) => candidate instanceof HTMLInputElement && candidate.checkValidity());
       }
-      await this._commitText(false, { force: true, moveDisplay: false });
-      if (!session || session.signal.aborted) {
-        return input.checkValidity() && this._timeFields.every((timeInput) => timeInput?.checkValidity() ?? true);
+      const inputs = [...entries.map(({ field }) => field.input), ...this._timeFields];
+      const nativeValidity = () => inputs.every((input) => input?.checkValidity() ?? true);
+      const session = this._session;
+      for (const entry of entries) {
+        if (entry.field.isDirty)
+          this._commitEntry(entry);
+        else
+          this._recheckCommitted(entry);
       }
-      this._revalidateTimeOrder("start");
-      this._revalidateTimeOrder("end");
-      const timesValid = this._timeFields.every((timeInput) => timeInput?.checkValidity() ?? true);
-      return input.checkValidity() && timesValid;
+      const calendar = this._calendar;
+      for (const date of this._unknownDates()) {
+        await calendar?.ensureDate(date);
+        if (!session || session.signal.aborted)
+          return nativeValidity();
+      }
+      this._revalidateCurrent();
+      if (this._rangeMode()) {
+        this._revalidateRange("start");
+        this._revalidateRange("end");
+      } else {
+        this._revalidateTimeOrder("start");
+        this._revalidateTimeOrder("end");
+      }
+      return nativeValidity();
+    }
+    _unknownDates() {
+      const calendar = this._calendar;
+      if (!calendar)
+        return [];
+      const dates = [];
+      for (const { field } of this._fieldEntries()) {
+        if (field.input.matches(":disabled"))
+          continue;
+        const date = field.status === "pending" ? field.draftDate() : field.status === "clean" ? field.canonical : "";
+        if (!date || calendar._availability(date) !== "unknown")
+          continue;
+        if (!dates.some((other) => monthKey(other) === monthKey(date)))
+          dates.push(date);
+      }
+      return dates;
     }
     show(options = {}) {
       const panel = this._panel;

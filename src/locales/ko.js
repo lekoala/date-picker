@@ -10,6 +10,7 @@ export default {
   invalidDate: "유효한 날짜를 입력하세요",
   outOfRangeDate: "허용된 범위를 벗어난 날짜입니다",
   unavailableDate: "이 날짜는 사용할 수 없습니다",
+  checkingDate: "날짜 사용 가능 여부를 확인하는 중…",
   formatHint: "형식",
   week: "주",
   rangeStart: "범위 시작",

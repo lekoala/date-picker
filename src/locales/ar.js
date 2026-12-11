@@ -10,6 +10,7 @@ export default {
   invalidDate: "أدخل تاريخًا صالحًا",
   outOfRangeDate: "التاريخ خارج النطاق المسموح",
   unavailableDate: "هذا التاريخ غير متاح",
+  checkingDate: "جارٍ التحقق من توفر التاريخ…",
   formatHint: "التنسيق",
   week: "الأسبوع",
   rangeStart: "بداية النطاق",

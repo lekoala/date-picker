@@ -10,6 +10,7 @@ export declare const DEFAULT_MESSAGES: {
     invalidDate: string;
     outOfRangeDate: string;
     unavailableDate: string;
+    checkingDate: string;
     formatHint: string;
     week: string;
     rangeStart: string;
@@ -31,6 +32,7 @@ export declare function getDefaultMessages(): {
     invalidDate: string;
     outOfRangeDate: string;
     unavailableDate: string;
+    checkingDate: string;
     formatHint: string;
     week: string;
     rangeStart: string;

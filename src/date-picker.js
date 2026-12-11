@@ -184,8 +184,12 @@ export class DatePickerElement extends HTMLElement {
     this._discoverTimeFields();
     this._field = new DateFieldController(input, { messages: this.messages, locale: this.locale });
     this._configureField(this._field);
-    this._field.onAttributesChanged = () => this._syncInputState();
-    this._field.confirm = (date, options) => this._confirmDate(date, options);
+    this._field.onAttributesChanged = () => {
+      this._syncInputState();
+      // A field re-enabled while pending re-reads the availability loaded meanwhile.
+      this._revalidateCurrent();
+    };
+    this._field.availability = (date) => this._availabilityOf(date);
     this._field.setupFormValue();
     this._build();
     this._syncInputState();
@@ -259,8 +263,11 @@ export class DatePickerElement extends HTMLElement {
     ];
     for (const field of this._fields) {
       this._configureField(field);
-      field.onAttributesChanged = () => this._syncRangeFields();
-      field.confirm = (date, options) => this._confirmDate(date, options);
+      field.onAttributesChanged = () => {
+        this._syncRangeFields();
+        this._revalidateCurrent();
+      };
+      field.availability = (date) => this._availabilityOf(date);
       field.setupFormValue();
     }
     this._build();
@@ -758,7 +765,6 @@ export class DatePickerElement extends HTMLElement {
         if (!affected.length) return;
         // Reset is cancelable and runs before native values have been restored.
         this.hide(false);
-        for (const entry of affected) entry.field?.dirty();
         queueMicrotask(
           guard(signal, () => {
             if (event.defaultPrevented) return;
@@ -790,8 +796,8 @@ export class DatePickerElement extends HTMLElement {
       },
       { signal },
     );
-    input.addEventListener("change", () => void this._commitText(false), { signal });
-    input.addEventListener("blur", () => void this._commitText(false), { signal });
+    input.addEventListener("change", () => this._commitTyped(0), { signal });
+    input.addEventListener("blur", () => this._commitTyped(0), { signal });
     input.addEventListener(
       "focus",
       (event) => {
@@ -844,14 +850,11 @@ export class DatePickerElement extends HTMLElement {
     // too: it is the same activation path.
     calendar._activationHost = (date) => {
       if (!this._input || !isEditable(this._input)) return;
-      this._field?.dirty();
       this._setValue(date, { emit: true, format: true });
       this.hide(false);
       this._restoreFocus();
     };
-    // Re-check availability after a source load. validate() commits with
-    // moveDisplay:false, so the visible month stays where the user navigated.
-    calendar.addEventListener("dateloadend", () => void this.validate(), { signal });
+    this._bindRevalidation(calendar, signal);
     this._bindPopup(signal, [{ input: this._input, bound: "", field: this._field }], () =>
       this._restoreDefault(),
     );
@@ -876,8 +879,8 @@ export class DatePickerElement extends HTMLElement {
         },
         { signal },
       );
-      field.input.addEventListener("change", () => void this._commitFieldText(endpoint), { signal });
-      field.input.addEventListener("blur", () => void this._commitFieldText(endpoint), { signal });
+      field.input.addEventListener("change", () => this._commitTyped(index), { signal });
+      field.input.addEventListener("blur", () => this._commitTyped(index), { signal });
       field.input.addEventListener(
         "focus",
         (event) => this._onFieldFocus(endpoint, /** @type {FocusEvent} */ (event)),
@@ -924,9 +927,7 @@ export class DatePickerElement extends HTMLElement {
     calendar.addEventListener("datefocus", (event) => this._onGridDateFocus(event), { signal });
     calendar.addEventListener("pointerover", (event) => this._onGridPointerOver(event), { signal });
     calendar.addEventListener("pointerleave", () => this._onGridPointerLeave(), { signal });
-    // Re-check availability after a source load. validate() commits with
-    // moveDisplay:false, so the visible month stays where the user navigated.
-    calendar.addEventListener("dateloadend", () => void this.validate(), { signal });
+    this._bindRevalidation(calendar, signal);
     this._bindPopup(
       signal,
       (this._fields || []).map((field, index) => ({
@@ -1287,108 +1288,123 @@ export class DatePickerElement extends HTMLElement {
   }
 
   /**
-   * Calendar-backed availability gate injected into the field controllers.
-   * A cancelled or failed source load confirms nothing: do not fill the
-   * submitted ISO field nor treat the date as available.
-   * @param {string} date @param {{moveDisplay?: boolean}} [options]
-   * @returns {Promise<{ok: boolean, message?: string}>}
+   * Calendar-backed availability injected into the field controllers, read
+   * synchronously from the data already loaded (§11.1). Bounds and business
+   * rules are different answers: the user can fix a bound, not a rule.
+   * @param {string} date
+   * @returns {{status: "enabled" | "disabled" | "unknown", message?: string}}
    */
-  async _confirmDate(date, options = {}) {
+  _availabilityOf(date) {
     const calendar = this._calendar;
-    if (!calendar) return { ok: true };
-    // Only a user-initiated commit may re-home the visible month. A revalidation
-    // (source reload, attribute change) must leave `display` where the user left
-    // it, per the display/value separation contract.
-    if (options.moveDisplay !== false) {
-      const display = monthKey(date);
-      if (calendar.display !== display) calendar.display = display;
-    }
-    const confirmed = await calendar.ensureDate(date);
-    const state = calendar.getDateState(date);
-    if (!confirmed) return { ok: false, message: this.messages.unavailableDate };
-    if (state.disabled) {
-      // Bounds are a different answer from "this date is unavailable": the
-      // user can fix a bound, not a business rule.
-      const outsideBounds =
-        Boolean(calendar.min && compareDates(date, calendar.min) < 0) ||
-        Boolean(calendar.max && compareDates(date, calendar.max) > 0);
-      return {
-        ok: false,
-        message: outsideBounds ? this.messages.outOfRangeDate : this.messages.unavailableDate,
-      };
-    }
-    return { ok: true };
+    if (!calendar) return { status: "enabled" };
+    const status = calendar._availability(date);
+    if (status !== "disabled") return { status };
+    const outsideBounds =
+      Boolean(calendar.min && compareDates(date, calendar.min) < 0) ||
+      Boolean(calendar.max && compareDates(date, calendar.max) > 0);
+    return { status, message: outsideBounds ? this.messages.outOfRangeDate : this.messages.unavailableDate };
   }
 
   /**
-   * The shared post-suspension protocol for typed commits (§11.1–11.2):
-   * the captured session must be alive, the commit generation must still be
-   * current, and a user commit must still be authorized by the field's
-   * current native state. Returns `null` when the result is superseded;
-   * programmatic validation passes `user: false` and keeps its own rules.
-   * @param {DateFieldController} field
-   * @param {{moveDisplay?: boolean, user?: boolean}} [options]
-   * @returns {Promise<{status: "ok" | "clear" | "invalid" | "stale", value?: string, commitId: number} | null>}
+   * The fields with the bound each one drives (`""` in single mode).
+   * @returns {Array<{field: DateFieldController, which: "" | "start" | "end", index: number}>}
    */
-  async _awaitFieldCommit(field, options = {}) {
-    const session = this._session;
-    if (!session) return null;
-    const result = await field.commit(options);
-    if (session.signal.aborted || !field.isCommitCurrent(result.commitId)) return null;
-    // Authorization at apply time: a user commit needs an editable field; a
-    // forced validation (explicit validate(), and the dateloadend-driven
-    // revalidation that shares it) needs at least an enabled field — a
-    // disabled field is barred from validation natively, while readonly
-    // validation remains an explicit programmatic act.
-    if (options.user ? !isEditable(field.input) : field.input.matches(":disabled")) return null;
-    return result;
-  }
-
-  /** @param {boolean} emit @param {{force?: boolean, moveDisplay?: boolean}} [options] */
-  async _commitText(emit, options = {}) {
-    const field = this._field;
-    if (!field) return false;
-    // Blur/change skip untouched text; explicit validation must recheck the
-    // current value against the latest constraints regardless of dirtiness.
-    if (!options.force && !field.isDirty) return false;
-    const result = await this._awaitFieldCommit(field, { ...options, user: !options.force });
-    if (!result || result.status === "stale" || result.status === "invalid") return false;
-    // Re-verify in this same continuation, immediately before applying: the
-    // helper's own check happened one microtask earlier, and a grid commit
-    // queued in between (dirtying the field) must not be overwritten by
-    // this older result. No await between this check and _setValue.
-    if (!field.isCommitCurrent(result.commitId)) return false;
-    if (options.force ? field.input.matches(":disabled") : !isEditable(field.input)) return false;
-    this._setValue(result.value || "", {
-      emit,
-      format: result.status === "ok",
-      moveDisplay: options.moveDisplay,
-    });
-    return true;
-  }
-
-  /** @param {"start" | "end"} which */
-  async _commitFieldText(which) {
-    const fields = this._fields;
-    if (!fields) return false;
-    const index = which === "end" ? 1 : 0;
-    const field = fields[index];
-    if (!field?.isDirty) return false;
-    const result = await this._awaitFieldCommit(field, { user: true });
-    if (!result || result.status === "stale") return false;
-    // Same atomic recheck as _commitText: no await between check and apply.
-    if (!field.isCommitCurrent(result.commitId) || !isEditable(field.input)) return false;
-    if (result.status === "invalid") {
-      this._orderTags.delete(index);
-      return false;
+  _fieldEntries() {
+    if (this._rangeMode()) {
+      return (this._fields || []).map((field, index) => ({
+        field,
+        which: /** @type {"start" | "end"} */ (index === 1 ? "end" : "start"),
+        index,
+      }));
     }
+    return this._field ? [{ field: this._field, which: "", index: 0 }] : [];
+  }
+
+  /**
+   * Commit one field and apply the outcome in the same synchronous step.
+   * A user commit re-homes the calendar on the typed month and requests the
+   * load of a pending date; a revalidation does neither.
+   * @param {{field: DateFieldController, which: "" | "start" | "end", index: number}} entry
+   * @param {{user?: boolean, unknown?: "pending" | "unavailable"}} [options]
+   */
+  _commitEntry(entry, options = {}) {
+    const { field, which, index } = entry;
+    const result = field.commit(options);
+    const calendar = this._calendar;
+    if (options.user && result.date && calendar) {
+      const display = monthKey(result.date);
+      if (calendar.display !== display) calendar.display = display;
+      if (result.status === "pending") void calendar.ensureDate(result.date);
+    }
+    if (result.status === "invalid" || result.status === "pending") {
+      // A parse, availability or pending message replaced any order error.
+      if (which) this._orderTags.delete(index);
+      return;
+    }
+    if (result.status !== "ok" && result.status !== "clear") return;
+    const value = result.value || "";
+    const format = result.status === "ok";
     // Typed commits keep native input/change only; synthetic events are
     // reserved for calendar-driven changes (no native input event occurred).
-    return this._setBound(which, result.value || "", {
-      emit: false,
-      user: true,
-      format: result.status === "ok",
-    });
+    if (which) this._setBound(which, value, { format });
+    else this._setValue(value, { format, moveDisplay: options.user === true });
+  }
+
+  /** Commit a field's text on blur/change, if it needs one.
+   * @param {number} index 0 in single mode, the bound index in range mode */
+  _commitTyped(index) {
+    const entry = this._fieldEntries()[index];
+    if (entry?.field.isDirty) this._commitEntry(entry, { user: true });
+  }
+
+  /**
+   * Recheck an untouched canonical value against the current availability.
+   * The value and its hidden ISO are trusted and never change here (§11.1);
+   * a refused value only reports its validity. An order error owns the
+   * validity of a range bound and is left alone.
+   * @param {{field: DateFieldController, which: "" | "start" | "end", index: number}} entry
+   */
+  _recheckCommitted(entry) {
+    const { field, which, index } = entry;
+    if (field.status !== "clean" || field.input.matches(":disabled")) return;
+    if (which && this._orderTags.has(index)) return;
+    const answer = field.canonical ? this._availabilityOf(field.canonical) : null;
+    if (answer?.status === "disabled") field.setValidity(answer.message, { announce: true });
+    // Clear only a refusal this check reported earlier: an authored
+    // aria-invalid (a server-side error) stays until the first commit.
+    else if (field.input.validity.customError) field.setValidity("");
+  }
+
+  /**
+   * Revalidate the current state after a load (§11.1): a pending field
+   * re-commits its current text, a committed value is rechecked, a draft the
+   * user is still editing is left alone. Nothing here requests a load, so a
+   * failing source cannot cause a retry loop.
+   * @param {{start: string, end: string}} [failed] range of a load that failed
+   */
+  _revalidateCurrent(failed) {
+    for (const entry of this._fieldEntries()) {
+      const { field } = entry;
+      if (field.status === "pending") {
+        const date = field.draftDate();
+        const lost = Boolean(
+          failed && date && compareDates(date, failed.start) >= 0 && compareDates(date, failed.end) <= 0,
+        );
+        this._commitEntry(entry, { unknown: lost ? "unavailable" : "pending" });
+      } else {
+        this._recheckCommitted(entry);
+      }
+    }
+  }
+
+  /** @param {DateCalendarElement} calendar @param {AbortSignal} signal */
+  _bindRevalidation(calendar, signal) {
+    calendar.addEventListener("dateloadend", () => this._revalidateCurrent(), { signal });
+    calendar.addEventListener(
+      "dateloaderror",
+      (event) => this._revalidateCurrent(/** @type {CustomEvent} */ (event).detail),
+      { signal },
+    );
   }
 
   /** @param {"start" | "end"} which @param {string} value
@@ -1555,33 +1571,6 @@ export class DatePickerElement extends HTMLElement {
     void this.validate();
   }
 
-  /**
-   * Commit-and-apply one range bound for validation, under the session the
-   * caller captured. Returns `false` when that session died: the caller then
-   * reports authored validity and stops instead of writing through a rebuilt
-   * instance. Cross-bound order is recomputed by `_setBound` on apply; an
-   * invalid result only drops this bound's stale order tag.
-   * @param {{signal: AbortSignal} | null} session
-   * @param {DateFieldController} field
-   * @param {number} index
-   * @returns {Promise<boolean>}
-   */
-  async _validateRangeBound(session, field, index) {
-    const result = await field.commit({ moveDisplay: false });
-    if (!session || session.signal.aborted) return false;
-    if (!field.isCommitCurrent(result.commitId)) return true;
-    // Same authorization as the single path: validation never applies a
-    // value to a field disabled while the commit was in flight.
-    if (field.input.matches(":disabled")) return true;
-    // A parse/source error replaced the order error, which no longer owns it.
-    if (result.status === "invalid") this._orderTags.delete(index);
-    if (result.status === "ok" || result.status === "clear") {
-      const which = index === 1 ? "end" : "start";
-      this._setBound(which, result.value || "", { format: result.status === "ok" });
-    }
-    return true;
-  }
-
   /** Restore one bound from its own default (its form alone was reset). @param {"" | "start" | "end"} which */
   _restoreRangeBound(which) {
     if (!this._fields || !this._range || !which) return;
@@ -1593,9 +1582,9 @@ export class DatePickerElement extends HTMLElement {
       this._calendar.display = monthKey(target);
       this._calendar.focusedDate = target;
     }
-    // Validate only the restored bound: the other bound's draft stays a
-    // draft (its canonical pair was already recomputed by _setBound above).
-    void this._validateRangeBound(this._session, this._fields[index], index);
+    // Recheck only the restored bound: the other bound's draft stays a draft
+    // (its canonical pair was already recomputed by _setBound above).
+    this._recheckCommitted({ field: this._fields[index], which, index });
   }
 
   _restoreRangeDefault() {
@@ -1658,26 +1647,8 @@ export class DatePickerElement extends HTMLElement {
 
   /** @public */
   async validate() {
-    const session = this._session;
-    if (this._rangeMode()) {
-      const fields = this._fields;
-      if (!fields) return true;
-      // One owner for values: each commit result is applied centrally so the
-      // field controller, hidden ISO, range model and events stay coherent.
-      // Empty text flows through commit()'s "clear" outcome, not an early exit.
-      for (const [index, field] of fields.entries()) {
-        // A dead session owns nothing: report authored validity and stop,
-        // instead of revalidating (and writing) the rebuilt instance.
-        if (!(await this._validateRangeBound(session, field, index))) {
-          return fields.every((field) => field.input.checkValidity());
-        }
-      }
-      this._revalidateRange("start");
-      this._revalidateRange("end");
-      return fields.every((field) => field.input.checkValidity());
-    }
-    const input = this._field?.input;
-    if (!input) {
+    const entries = this._fieldEntries();
+    if (!entries.length) {
       const dateInputs = this.hasAttribute("range")
         ? this.querySelectorAll(":scope > input[data-range-start], :scope > input[data-range-end]")
         : [this.querySelector(SINGLE_DATE_INPUT_SELECTOR)].filter(Boolean);
@@ -1688,22 +1659,52 @@ export class DatePickerElement extends HTMLElement {
         (candidate) => candidate instanceof HTMLInputElement && candidate.checkValidity(),
       );
     }
-    // Empty text flows through commit()'s "clear" outcome so the canonical
-    // value and hidden ISO are cleared with it.
-    await this._commitText(false, { force: true, moveDisplay: false });
-    if (!session || session.signal.aborted) {
-      // Read native validity; never revalidate a rebuilt instance from a dead
-      // operation (the time order would write on the new companions).
-      return (
-        input.checkValidity() && this._timeFields.every((timeInput) => timeInput?.checkValidity() ?? true)
-      );
+    const inputs = [...entries.map(({ field }) => field.input), ...this._timeFields];
+    const nativeValidity = () => inputs.every((input) => input?.checkValidity() ?? true);
+    const session = this._session;
+    // Commit what the user edited; an untouched application value is only
+    // rechecked and keeps its hidden ISO (§11.1).
+    for (const entry of entries) {
+      if (entry.field.isDirty) this._commitEntry(entry);
+      else this._recheckCommitted(entry);
     }
-    // Same start-then-end order as the range path, so a from/to inversion
-    // ends reported on "end". A programmatic time change resyncs here too.
-    this._revalidateTimeOrder("start");
-    this._revalidateTimeOrder("end");
-    const timesValid = this._timeFields.every((timeInput) => timeInput?.checkValidity() ?? true);
-    return input.checkValidity() && timesValid;
+    // Wait for every date still unknown, one month at a time: the calendar
+    // runs one load at a time and a newer load cancels the older one.
+    const calendar = this._calendar;
+    for (const date of this._unknownDates()) {
+      await calendar?.ensureDate(date);
+      // Disconnected meanwhile: read, never write into a rebuilt instance.
+      if (!session || session.signal.aborted) return nativeValidity();
+    }
+    // Nothing decided before the wait is applied: re-read the current state.
+    this._revalidateCurrent();
+    // Start then end, so an inversion ends reported on "end". A programmatic
+    // time change resyncs here too.
+    if (this._rangeMode()) {
+      this._revalidateRange("start");
+      this._revalidateRange("end");
+    } else {
+      this._revalidateTimeOrder("start");
+      this._revalidateTimeOrder("end");
+    }
+    return nativeValidity();
+  }
+
+  /** Dates whose availability is still unknown, one per month: a pending
+   * draft, or a trusted value whose month is not loaded. @returns {string[]} */
+  _unknownDates() {
+    const calendar = this._calendar;
+    if (!calendar) return [];
+    /** @type {string[]} */
+    const dates = [];
+    for (const { field } of this._fieldEntries()) {
+      if (field.input.matches(":disabled")) continue;
+      const date =
+        field.status === "pending" ? field.draftDate() : field.status === "clean" ? field.canonical : "";
+      if (!date || calendar._availability(date) !== "unknown") continue;
+      if (!dates.some((other) => monthKey(other) === monthKey(date))) dates.push(date);
+    }
+    return dates;
   }
 
   /** @public @param {{moveFocus?:boolean, endpoint?:"start"|"end", returnFocus?:HTMLElement}} [options] */

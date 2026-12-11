@@ -10,6 +10,7 @@ export default {
   invalidDate: "Geçerli bir tarih girin",
   outOfRangeDate: "Tarih izin verilen aralığın dışında",
   unavailableDate: "Bu tarih uygun değil",
+  checkingDate: "Tarihin uygunluğu kontrol ediliyor…",
   formatHint: "Biçim",
   week: "Hafta",
   rangeStart: "Aralık başlangıcı",

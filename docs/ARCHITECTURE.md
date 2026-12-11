@@ -240,7 +240,7 @@ The typed draft has one status, `clean | editing | pending | invalid`:
 
 When a load ends (`dateloadend` or `dateloaderror`), the picker revalidates the **current** state:
 
-- a `pending` field re-commits its *current* text through the ordinary commit (editability included). If the date is still unknown because the load failed, the field turns `invalid` with `unavailableDate`;
+- a `pending` field re-commits its *current* text through the ordinary commit. If the date is still unknown because the load failed, the field turns `invalid` with `unavailableDate`. A disabled field is barred from validation and skipped; re-enabling it re-reads the current state;
 - an `editing` field is left alone: a load never commits a draft the user has not committed;
 - a committed value is rechecked against the new availability. A value the source now refuses keeps its text and hidden ISO, since a load never changes a value, but it reports `unavailableDate` and `aria-invalid`, so native validation blocks the submission until the value changes.
 

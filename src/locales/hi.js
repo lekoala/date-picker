@@ -10,6 +10,7 @@ export default {
   invalidDate: "एक मान्य तारीख़ दर्ज करें",
   outOfRangeDate: "तारीख अनुमत सीमा के बाहर है",
   unavailableDate: "यह तारीख़ उपलब्ध नहीं है",
+  checkingDate: "तारीख की उपलब्धता जाँची जा रही है…",
   formatHint: "प्रारूप",
   week: "सप्ताह",
   rangeStart: "सीमा आरंभ",

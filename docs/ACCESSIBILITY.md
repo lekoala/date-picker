@@ -93,7 +93,7 @@ Decision for 0.1: the popup stays **non-modal** on every surface, including smal
 
 ## Validation
 
-A typed invalid date uses `setCustomValidity()` on the visible input. A parsed but unavailable date uses a distinct message, and a date outside `min`/`max` has its own (`outOfRangeDate`) so "fix the bound" and "business rule" are not conflated.
+A typed invalid date uses `setCustomValidity()` on the visible input. A parsed but unavailable date uses a distinct message, and a date outside `min`/`max` has its own (`outOfRangeDate`) so "fix the bound" and "business rule" are not conflated. A date whose availability is still being loaded reports `checkingDate`: it blocks submission but is not announced as an error (`aria-invalid` stays unset), because it is not one yet.
 
 The same resolved date state used by the grid is used for manual-entry validation.
 

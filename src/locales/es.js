@@ -10,6 +10,7 @@ export default {
   invalidDate: "Introduce una fecha válida",
   outOfRangeDate: "Fecha fuera del rango permitido",
   unavailableDate: "Esta fecha no está disponible",
+  checkingDate: "Comprobando la disponibilidad de la fecha…",
   formatHint: "Formato",
   week: "Semana",
   rangeStart: "Inicio del rango",
