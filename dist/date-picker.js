@@ -3533,7 +3533,7 @@
       }
       const calendar = this.#calendar;
       for (const [index, date] of this.#unknownDates().entries()) {
-        if (index > 0 && !this.#unknownDates().includes(date))
+        if (index > 0 && !this.#unknownDates().some((current) => monthKey(current) === monthKey(date)))
           break;
         await calendar?.ensureDate(date);
         if (!session || session.signal.aborted)

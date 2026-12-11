@@ -1403,10 +1403,9 @@ export class DatePickerElement extends HTMLElement {
     // runs one load at a time and a newer load cancels the older one.
     const calendar = this.#calendar;
     for (const [index, date] of this.#unknownDates().entries()) {
-      // After waiting for the first bound, the other may have been replaced,
-      // disabled or covered by the first load. Never supersede a newer load
-      // for a date the current fields no longer need.
-      if (index > 0 && !this.#unknownDates().includes(date)) break;
+      // The second bound may have changed while the first loaded. A different
+      // day in the same month still needs the same request.
+      if (index > 0 && !this.#unknownDates().some((current) => monthKey(current) === monthKey(date))) break;
       await calendar?.ensureDate(date);
       // Disconnected meanwhile: read, never write into a rebuilt instance.
       if (!session || session.signal.aborted) return nativeValidity();

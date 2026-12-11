@@ -1006,3 +1006,29 @@ test("#38 an outside-month click keeps focus moved by a datechange listener", as
   await page.click('#life-cal [data-date="2026-08-31"]');
   await expect(page.locator("#life-reset")).toBeFocused();
 });
+
+test("#39 validation still loads the end month when only the day changes", async ({ page }) => {
+  const valid = await page.evaluate(async () => {
+    const picker = document.getElementById("life-range");
+    picker.calendar.display = "2026-09";
+    picker.source = (range, context) => {
+      const { start, end } = range;
+      if (start <= "2027-01-15" && end >= "2027-01-15") return window.__source(range, context);
+      if (start <= "2027-03-16" && end >= "2027-03-16")
+        return { dates: { "2027-03-16": { disabled: true } } };
+      return {};
+    };
+    await picker.validate();
+    picker.range = { start: "2027-01-15", end: "2027-03-15" };
+    const validation = picker.validate();
+    picker.range = { start: "2027-01-15", end: "2027-03-16" };
+    window.__settle();
+    return validation;
+  });
+  expect(valid).toBe(false);
+  expect(await snapshotRange(page)).toMatchObject({
+    range: { start: "2027-01-15", end: "2027-03-16" },
+    hidden: ["2027-01-15", "2027-03-16"],
+    valid: [true, false],
+  });
+});

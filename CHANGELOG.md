@@ -24,9 +24,9 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 
 ### Fixed
 
-- Range validation checks whether the second date still needs loading after the first request settles. Replacing the range no longer lets an obsolete request cancel the newly opened month's load.
+- Range validation checks whether the second month still needs loading after the first request settles. Changing the day within that month keeps the request. Replacing the range skips obsolete months so they cannot cancel the newly opened month's load.
 - Retyping a committed date that availability rules refuse keeps native submission blocked.
-- Form reset settles validity and the displayed month before `valuechange` or `rangechange`, so a listener can choose another month.
+- Form reset rechecks validity using currently available data and sets the displayed month before `valuechange` or `rangechange`, so a listener can choose another month. A pending source load can still change validity when it finishes.
 - Changing `month-format` leaves the current draft uncommitted.
 - Reselecting a range bound's existing date replaces an invalid draft and restores the hidden ISO without emitting a redundant `rangechange`.
 - Changing `min` or `max` across months keeps the keyboard target in the displayed grid with one tab stop.
