@@ -2185,6 +2185,9 @@
       if (this.mask && !input.hasAttribute("inputmode")) {
         input.setAttribute("inputmode", "numeric");
         this._generatedInputMode = true;
+      } else if (!this.mask && this._generatedInputMode) {
+        input.removeAttribute("inputmode");
+        this._generatedInputMode = false;
       }
       this._applyMaxLength(this.adapter.entryLength);
       if (!input.hasAttribute("placeholder") || this._generatedPlaceholder) {

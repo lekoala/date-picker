@@ -124,10 +124,14 @@ export class DateFieldController {
     if (generated && input.defaultValue === previous) {
       input.defaultValue = this.adapter.format(generated);
     }
-    // The numeric hint is a keyboard aid for masked formats, not a restriction.
+    // The numeric hint is a keyboard aid for masked formats, not a restriction:
+    // a generated one goes with the mask.
     if (this.mask && !input.hasAttribute("inputmode")) {
       input.setAttribute("inputmode", "numeric");
       this._generatedInputMode = true;
+    } else if (!this.mask && this._generatedInputMode) {
+      input.removeAttribute("inputmode");
+      this._generatedInputMode = false;
     }
     this._applyMaxLength(this.adapter.entryLength);
     if (!input.hasAttribute("placeholder") || this._generatedPlaceholder) {
