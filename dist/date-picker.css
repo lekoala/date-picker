@@ -144,13 +144,13 @@ html[dir="rtl"] .dp-month-select.dp-skin {
   pointer-events: none;
 }
 
-.dp-calendar-header .dp-skin:disabled,
+.dp-calendar-header .dp-skin:is(:disabled, [aria-disabled="true"]),
 .dp-picker-button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
 
-.dp-nav.dp-skin:hover:not(:disabled) {
+.dp-nav.dp-skin:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--dp-hover);
 }
 
@@ -486,5 +486,12 @@ date-picker[range] > .dp-picker-button[data-endpoint="end"] {
   .dp-day-extra {
     color: CanvasText;
     forced-color-adjust: none;
+  }
+
+  /* Native disabled buttons get GrayText from the browser; aria-disabled
+     month buttons of the default skin have to ask for it. Author navigation
+     classes own their skin (D7). */
+  .dp-nav.dp-skin[aria-disabled="true"] {
+    color: GrayText;
   }
 }

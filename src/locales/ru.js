@@ -10,6 +10,7 @@ export default {
   invalidDate: "Введите корректную дату",
   outOfRangeDate: "Дата вне допустимого диапазона",
   unavailableDate: "Эта дата недоступна",
+  checkingDate: "Проверка доступности даты…",
   formatHint: "Формат",
   week: "Неделя",
   rangeStart: "Начало диапазона",

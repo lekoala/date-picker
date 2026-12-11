@@ -132,42 +132,7 @@ test("displayableRange hides inverted and start-less pairs without touching stat
   expect(model.displayableRange).toEqual({ start: "2026-09-10", end: "2026-09-15" });
 });
 
-test("linkDateRange adopts author bounds changed after linking", () => {
-  class Stub extends EventTarget {
-    constructor() {
-      super();
-      this.value = "";
-      this.min = "";
-      this.max = "";
-      this.validated = 0;
-    }
-    async validate() {
-      this.validated++;
-    }
-    setValue(next) {
-      this.value = next;
-      this.dispatchEvent(new Event("valuechange"));
-    }
-  }
-  const start = new Stub();
-  const end = new Stub();
-  end.min = "2026-09-01";
-  const unlink = linkDateRange(start, end);
-  start.setValue("2026-09-12");
-  expect(end.min).toBe("2026-09-12");
-  // The author tightens the base bound after linking: it must survive the
-  // next sync instead of being overwritten by the captured base.
-  end.min = "2026-10-01";
-  start.setValue("2026-09-20");
-  expect(end.min).toBe("2026-10-01");
-  // Unlink must not clobber an author change made since the last sync either.
-  end.min = "2026-11-01";
-  unlink();
-  expect(end.min).toBe("2026-11-01");
-  expect(start.max).toBe("");
-});
-
-test("linkDateRange restores captured bases on unlink when untouched", () => {
+test("linkDateRange owns the induced bounds and cleanup restores the captured bases", () => {
   class Stub extends EventTarget {
     constructor() {
       super();
@@ -188,8 +153,16 @@ test("linkDateRange restores captured bases on unlink when untouched", () => {
   const unlink = linkDateRange(start, end);
   end.setValue("2026-10-15");
   expect(start.max).toBe("2026-10-15");
+  // The base wins when it is the tighter bound.
+  start.setValue("2026-08-20");
+  expect(end.min).toBe("2026-09-01");
+  start.setValue("2026-09-12");
+  expect(end.min).toBe("2026-09-12");
   unlink();
   expect(start.max).toBe("2026-12-31");
+  expect(end.min).toBe("2026-09-01");
+  // Detached: values no longer drive the bounds.
+  start.setValue("2026-10-01");
   expect(end.min).toBe("2026-09-01");
 });
 

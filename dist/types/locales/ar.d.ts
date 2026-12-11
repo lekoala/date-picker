@@ -10,6 +10,7 @@ declare const _default: {
     invalidDate: string;
     outOfRangeDate: string;
     unavailableDate: string;
+    checkingDate: string;
     formatHint: string;
     week: string;
     rangeStart: string;

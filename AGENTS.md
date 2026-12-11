@@ -76,34 +76,46 @@ Do not allow custom rendering to replace grid cells.
 
 ## State authority and lifecycle
 
-The authoritative state per mode, the supported mutations, the session rule and the reconnect contract live in `docs/ARCHITECTURE.md` §11. Read it before touching sync, async or teardown code. The invariants:
+The contract — synchronous commits, events, supported usage, teardown and state authorities — lives in `docs/ARCHITECTURE.md` §11. Read it before touching sync, async or teardown code. The invariants:
 
 - Name the authority before touching sync code. Derived state is recomputed from it, never merged back into it (§11.5).
-- Structure is fixed at connect. Native form state (`name`, `form`, `disabled`, `readonly`, fieldset, reset, `defaultValue`) is followed because it is the browser contract. Everything else is public API or unsupported (§11.3).
-- Every suspension checks the session captured when the operation started, never the current one (§11.1).
+- Commits are synchronous: a value is decided and applied in one step, never across an `await` (§11.1).
+- Structure, `name` and `form` are read at connect. `disabled`, `readonly`, fieldset, reset and `defaultValue` are followed because they are the browser contract. Everything else is public API or unsupported (§11.3).
+- A request event (`dateactivate`) can only be cancelled; a notification is dispatched once the operation is final, and nothing from that operation runs after it (§11.2).
 - An application-provided initial value is not a component-generated default (`DateFieldController.adoptDefault()`).
-- Disconnect is teardown; reconnect is a new session built from the live DOM (§11.4).
+- Disconnect is teardown to a working native field; reconnect is a new session built from the live DOM (§11.4).
+
+## DOM ownership
+
+Light DOM is a styling and interoperability choice, not a public mutation API (`docs/ARCHITECTURE.md` §11.3).
+
+- The component exclusively owns the DOM it generates.
+- Consumers use documented properties, attributes, methods and events to change component state.
+- Author-provided elements are read during enhancement. Only explicitly documented native mutations remain supported afterwards.
+- Structural changes require disconnecting and reconnecting the component.
+- Internal DOM may be styled through documented CSS hooks, but must not be modified programmatically.
+- Do not observe, reconcile or repair unsupported external DOM mutations.
+- Audits do not classify violations of this ownership contract as component defects.
+
+Progressive enhancement preserves native behavior where explicitly supported; it does not imply shared ownership of mutable state.
 
 ## Async state
 
-All supersedable source work must accept/use `AbortSignal`. A stale source response must never repaint the active month.
+Loading source data is the only asynchronous work.
 
-The source shape is data-oriented. Do not hard-code application URL/query conventions into the element.
-
-An older intent must never win over a newer one:
-
-- Track pending user intents by an activation identity, not by a value that can repeat (the same date activated twice is two intents).
-- After any `await`, check the session captured before it, the intent generation, and current editability before committing (`ARCHITECTURE.md` §11.1–11.2).
-- A superseded operation emits no commit event (`change`, `input`, range events).
+- Every load accepts/uses `AbortSignal`. A superseded load writes nothing and never repaints the active month.
+- A load writes availability data, never a selection. When it ends, revalidate the current state; never resume an operation captured before the load.
+- Do not put an `await` between deciding a value and applying it. If a feature seems to need one, model a state that is re-evaluated from current data instead (the pending draft, §11.1).
+- The source shape is data-oriented. Do not hard-code application URL/query conventions into the element.
 
 Reusable scenario for specs:
 
 ```text
-Given operation A awaits an async response
-When  operation B changes the same state
-And   B settles before A
-Then  A cannot overwrite B
-And   no stale commit event is emitted
+Given a typed draft is pending on a month that is still loading
+When  the user edits it, a value is assigned or the form resets
+And   the load then ends
+Then  the load only updates availability
+And   no commit event is emitted for the old draft
 ```
 
 ## Audits
@@ -115,7 +127,17 @@ A finding is actionable only if it shows all four:
 3. a concrete impact (wrong value, stale event, broken submission, accessibility loss);
 4. a test that fails before the fix.
 
-An architecture preference is not a bug. An audit that finds no actionable defect is a valid result: do not invent findings to fill a report. Unsupported mutation combinations are answered by "disconnect and reconnect", not by a new guard.
+An architecture preference is not a bug. An audit that finds no actionable defect is a valid result: do not invent findings to fill a report.
+
+### Complexity budget
+
+This is "just" a date picker. The contract is kept small on purpose, and a fix must not grow it by accident.
+
+- A scenario listed as unsupported in `ARCHITECTURE.md` §11.3, or one that needs an unlisted mutation, is not a bug. It is answered by "do not do that" or "disconnect and reconnect".
+- Do not widen the supported surface to accommodate a hypothetical sequence. A new guarantee must serve a documented use case (`docs/USE_CASES.md`) and justify its maintenance cost.
+- Before adding a guard, name the state authority and check whether the invalid transition can be made impossible by construction. Removing a mutation path beats adding defensive synchronization.
+- Classify each finding: product defect, unsupported usage, architectural debt or optimization. Only product defects inside supported usage are fixed in an audit change.
+- Spend audit time on real use first: keyboard, screen readers, mobile, typing and form submission, before increasingly exotic mutation sequences.
 
 ## Browser contract
 

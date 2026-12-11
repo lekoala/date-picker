@@ -86,7 +86,7 @@ calendar.nextMonth();
 calendar.focusDate("2026-09-10");
 calendar.focusGrid();
 calendar.getDateState("2026-09-10");
-await calendar.activateDate("2026-09-10");
+calendar.activateDate("2026-09-10"); // boolean, synchronous
 await calendar.ensureDate("2026-09-10");
 await calendar.refreshSource();
 calendar.render();
@@ -112,10 +112,20 @@ calendar.addEventListener("dateactivate", (event) => {
 });
 ```
 
-`activateDate(date)` runs that same path on demand: availability check, then
-the cancelable event, then selection. Click, keyboard and the range endpoint
-drag all go through it, so an application that cancels `dateactivate` cannot be
-bypassed by a different input device.
+`activateDate(date)` runs that same path on demand, synchronously: availability
+check against the data already loaded, then the cancelable event, then
+selection. Click, keyboard and the range endpoint drag all go through it, so an
+application that cancels `dateactivate` cannot be bypassed by a different input
+device. With a `source`, a date whose month is not loaded yet is not activated
+(`false`, no event); `await calendar.ensureDate(date)` first to load it. Dates
+of months already loaded stay selectable while another month loads. A click or
+Enter/Space on a day that is not loaded asks for its month again, which is how
+a user retries after a failed load; the pick itself is never replayed.
+
+A `dateactivate` listener may read the detail and cancel. Assigning `value`
+from it is unsupported and not detected: cancel, or assign from a
+notification. `datechange` and `change` are notifications, dispatched once the
+selection is painted; their listeners may assign freely.
 
 #### `datefocus`
 
@@ -171,7 +181,7 @@ Markup:
 </date-picker>
 ```
 
-The direct child text input is required. On enhancement its original `name` moves to an internal hidden input that submits the canonical ISO value. Dynamic `name`/`form`/`disabled` changes are synchronized by a `MutationObserver`; code that reads `FormData` in the same task as such a mutation must wait for the next microtask. While enhanced, the visible input normally carries no `name` at all, so only a present `name` attribute on it is an explicit instruction: assigning a non-empty name renames the submission field, and assigning an empty name (`input.name = ""`) removes the submission name while keeping the canonical value. Teardown restores the current submission name to the visible input, including a deliberately cleared one.
+The direct child text input is required. On enhancement its `name` and `form` move to an internal hidden input that submits the canonical ISO value. They are read once at connect: renaming the input or changing its `form` while enhanced is unsupported (disconnect, change it, reconnect). `disabled` and `readonly` are followed live; a `disabled` change reaches the hidden input through a `MutationObserver`, so code that reads `FormData` in the same task as that change must wait for the next microtask. Teardown gives the input back its connect-time `name` (see [ARCHITECTURE §11](ARCHITECTURE.md#11-contract-commits-events-supported-usage)).
 
 ### Attributes / properties
 
@@ -200,9 +210,12 @@ The visible field is the editing surface; the canonical value changes only when 
 - **Tolerant, not guessing.** Separator variants and the eight-digit compact form are accepted, but the component order is never inferred: `10/29/2026` is invalid in `fr-BE`, and a two-digit year is refused.
 - **Intermediate drafts are allowed.** No per-character rejection: `31/02/` and `2` are normal editing states. Only a complete, committed value is validated.
 - **Invalid drafts are kept.** A committed draft that does not parse, exists outside `min`/`max`, or resolves to a disabled date keeps its text, reports native validity (`setCustomValidity`), sets `aria-invalid`, and never fills the hidden ISO field. The previous canonical value is not restored. Editing the draft again clears `aria-invalid` (not the native invalidity) until the next failed commit.
-- **Submission.** While the visible draft differs from the canonical value, the hidden ISO field is empty, and native constraint validation blocks the submission. The distinction is reported through `messages.invalidDate` (unreadable or impossible date), `messages.outOfRangeDate` (`min`/`max`) and `messages.unavailableDate` (disabled by `dateState`, `isDateDisabled` or the source).
+- **Pending availability.** With a `source`, a typed date that no known constraint refuses but whose month is not loaded yet is neither accepted nor refused: the draft is *pending*. It keeps its text, fills no ISO field and reports `messages.checkingDate`. The commit requests the load; when it ends, the field revalidates its *current* text if it is still pending. A failed load leaves the date unconfirmed: the draft turns invalid with `messages.unavailableDate`, and the next commit tries again. Editing the draft, assigning `value`/`range` or resetting the form ends the pending state, so a late load never commits an older draft. If its load is cancelled (for example by navigating to another month) or ends while the field is disabled, the draft stays pending until its next commit or `validate()`, which requests the month again ([ARCHITECTURE §11.1](ARCHITECTURE.md#11-contract-commits-events-supported-usage)).
+- **Application values are trusted.** An initial value, a value restored by reset or a programmatic `value`/`range` keeps its hidden ISO while its month loads. If the source then refuses it, the value and ISO stay (a load never changes a value) but the field reports `messages.unavailableDate` and `aria-invalid`, which blocks native submission until the value changes.
+- **Validity ownership.** While enhanced, the picker exclusively owns custom validity and `aria-invalid` on its date inputs; native constraints such as `required` remain supported. Do not call `setCustomValidity()` on an enhanced date input: express date rules through `isDateDisabled`, `dateState` or the source, and keep form-level and server errors on application-owned elements. This starts at connect: an `aria-invalid` present in the HTML is replaced by the picker's own state, so render a server error as a message linked through `aria-describedby`.
+- **Submission.** While the visible draft differs from the canonical value, the hidden ISO field is empty, and native constraint validation blocks the submission. The distinction is reported through `messages.invalidDate` (unreadable or impossible date), `messages.outOfRangeDate` (`min`/`max`), `messages.unavailableDate` (disabled by `dateState`, `isDateDisabled` or the source) and `messages.checkingDate` (availability not loaded yet).
 - **Keyboard.** `inputmode="numeric"` is added when the format has a mask; a `maxlength` matching one complete formatted value is added for every numeric date format, so an unparsable draft cannot grow without limit. Authored `inputmode`/`maxlength` values are never overridden; `autocomplete` and `pattern` stay the application's.
-- **Programmatic changes.** Assigning `value`/`range` supersedes any draft, reformats the field and clears validity and `aria-invalid`. A direct native write to `input.value` is still read at the next commit.
+- **Programmatic changes.** Assigning `value`/`range` supersedes any draft, reformats the field and clears validity and `aria-invalid`. The visible text belongs to the user: writing `input.value` directly on an enhanced date input is unsupported. An unparsable authored `value` is kept at connect as a draft, read by the next commit or `validate()`.
 - **Do not add an external mask.** The picker owns the input's formatting; combining it with `data-mask` or another masking library means two writers on the same value with no defined caret behavior.
 - **Known limitation.** Typing an ISO string character by character is read as locale digits (four digits fill a locale group). Paste the ISO string or use `format-on-type="false"` for ISO-first entry.
 
@@ -253,7 +266,7 @@ picker.hide();
 await picker.validate();
 ```
 
-When disconnected or running without Popover support, `validate()` cannot run source availability checks and returns the current native validity of the authored date/time inputs. Authorization is read when a commit applies: a commit started by typing (`blur`/`change`) is dropped if the field became disabled or readonly while it was in flight, while explicit `validate()` still applies on a readonly field but never commits onto a field disabled in the meantime.
+`validate()` commits the text of every field the user edited synchronously, then requests and awaits, one month at a time, the loads of every date still unknown (a pending draft or a trusted value whose month is not loaded, possibly two months in range mode). An untouched application value is never re-committed: if the source refuses it, it reports `unavailableDate` but keeps its hidden ISO. It then revalidates the current state, as a load end does, and resolves with native validity; nothing decided before the wait is applied after it. It applies on a readonly field, never on a disabled one. When disconnected or running without Popover support, it returns the current native validity of the authored date/time inputs.
 
 ### Events
 
@@ -346,11 +359,12 @@ The business range may be temporarily incomplete or inverted; `calendar.highligh
 - Otherwise, opening through a field targets that bound (`activeEndpoint`). Picking from `start` commits it, moves the endpoint to `end` without closing, and a second pick commits and closes.
 - **Calendar interaction never produces an inverted range.** While a range is being created, a second pick before the anchor is sorted rather than refused: `10` then `15` gives `10 -> 15`, `10` then `5` gives `5 -> 10`, and `10` then `10` a one-day range. That transition moves **both** bounds at once and is applied in a single write — one `rangechange`, with synthetic `input`/`change` on each bound that moved, and no intermediate inverted pair ever observable. Typed text keeps the opposite contract and may be temporarily inverted (see [DECISIONS D6](DECISIONS.md)).
 - Changing one bound of an already complete pair keeps that bound's identity: moving `end` before `start` is refused (`dateinvalid`, nothing changes) instead of rewriting the other field.
-- **Preview.** While a range is being created, hovering a day or moving the keyboard focus projects the range the next pick would commit onto `calendar.highlightedRange`, and the pick commits exactly what was projected. The projection is visual only: no `rangechange`, no field write, no validation and no source request. It reads the month already loaded, so a day known to be unavailable promises nothing; the real availability check still runs on commit. Pointer hover never moves `focusedDate`, which stays the keyboard target. Leaving the grid, Escape and closing the popup restore the committed band.
+- **Preview.** While a range is being created, hovering a day or moving the keyboard focus projects the range the next pick would commit onto `calendar.highlightedRange`, and the pick commits exactly what was projected. The projection is visual only: no `rangechange`, no field write, no validation and no source request. It uses the same availability as the pick: a disabled day, or a day whose month is not loaded yet, promises nothing. Pointer hover never moves `focusedDate`, which stays the keyboard target. Leaving the grid, Escape and closing the popup restore the committed band.
 - Adjusting an existing bound by pointer (dragging an endpoint) is application-owned: see [DECISIONS D9](DECISIONS.md) and the recipe in [CALENDAR-INTEGRATION.md](CALENDAR-INTEGRATION.md). The picker itself only moves a bound through a calendar activation (`activateDate()` / `dateactivate`).
 - Each bound owns its trigger (`input[data-range-start]` then its trigger, `input[data-range-end]` then its trigger); the two triggers share **one** popup, calendar, source and state. Pressing the other bound's trigger while the popup is open switches the active bound and keeps it open instead of toggling it shut. A trigger never opens a `readonly`/`disabled` bound.
 - Typing stays independent per field. Moving `start` past `end` keeps both values and flags the *modified* bound with `rangeOrderStart`; fixing either side revalidates both. Parse/source errors are never cleared by cross-bound revalidation.
-- A stale availability response resolving after the active endpoint changed (or after a newer selection) never commits; a field focus that switches the endpoint invalidates in-flight activations.
+- A pick is decided synchronously against the availability already loaded: a day whose month is still loading is not activated, and no pick is ever applied later.
+- Both bounds must belong to the same form. A pair split across two forms is detected at connect: the picker warns and leaves both inputs native.
 
 ## `linkDateRange(start, end)`
 
@@ -358,9 +372,9 @@ The business range may be temporarily incomplete or inverted; `calendar.highligh
 const cleanup = linkDateRange(startPicker, endPicker);
 ```
 
-Keeps effective start/end bounds synchronized and revalidates both inputs. Returns an idempotent-style cleanup function (call once to detach the relationship).
+Keeps effective start/end bounds synchronized and revalidates both inputs. Returns a cleanup function: call it once to detach the relationship.
 
-Constraint ownership: author-assigned `min`/`max` are the base bounds and the link only writes the induced bounds on top of them. Changing an author bound after linking (to any value other than the one the link last applied) adopts it as the new base on the next sync, and cleanup only restores a bound the link still owns — an author change made since the last sync is never overwritten.
+Constraint ownership: the `start.max` and `end.min` present at link time are the base bounds. While linked, the link owns those two properties. To change one of them, call the cleanup, change it and link again. Cleanup restores the base bounds.
 
 ## `normalizeRange` and `rangePosition`
 

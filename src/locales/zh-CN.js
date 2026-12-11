@@ -10,6 +10,7 @@ export default {
   invalidDate: "请输入有效日期",
   outOfRangeDate: "日期超出允许范围",
   unavailableDate: "此日期不可用",
+  checkingDate: "正在检查日期是否可用…",
   formatHint: "格式",
   week: "周",
   rangeStart: "范围开始",

@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 // Contract for DECISIONS D9: an application moves a range bound with the
 // public API only. This spec protects the seams the recipe relies on
 // (data-date, data-range-start/end, activateDate + dateactivate, range,
-// native input/change) and the five guarantees the removed drag offered.
+// native input/change) and the guarantees the removed drag offered.
 
 test.describe("app-owned endpoint drag", () => {
   test.beforeEach(async ({ page }) => {
@@ -38,7 +38,7 @@ test.describe("app-owned endpoint drag", () => {
     expect(state.events.some(([name]) => name.startsWith("end:"))).toBe(false);
   });
 
-  test("a slow source writes nothing until availability resolves", async ({ page }) => {
+  test("a drag onto a month still loading moves nothing, even after the load", async ({ page }) => {
     await page.evaluate(() => {
       const picker = document.getElementById("app-drag");
       picker.source = async (_range, { signal }) => {
@@ -52,17 +52,21 @@ test.describe("app-owned endpoint drag", () => {
       };
     });
     await drag(page, "2026-09-10", "2026-09-06");
-    const state = await page.evaluate(() => ({
+    const before = await page.evaluate(() => ({
       range: document.getElementById("app-drag").range,
-      events: window.appDrag.events,
+      events: window.appDrag.events.slice(),
     }));
-    expect(state.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
-    expect(state.events.filter(([name]) => name === "rangechange")).toHaveLength(0);
+    expect(before.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
+    expect(before.events).toEqual([]);
 
+    // The gesture is over: the load only confirms availability.
     await page.evaluate(() => window.__release());
-    await expect
-      .poll(() => page.evaluate(() => document.getElementById("app-drag").range))
-      .toEqual({ start: "2026-09-06", end: "2026-09-15" });
+    await expect(page.locator("#app-drag date-calendar")).not.toHaveAttribute("data-loading");
+    const after = await page.evaluate(() => ({
+      range: document.getElementById("app-drag").range,
+      events: window.appDrag.events.slice(),
+    }));
+    expect(after).toEqual(before);
   });
 
   test("a cancelled dateactivate leaves the range untouched", async ({ page }) => {
@@ -78,30 +82,6 @@ test.describe("app-owned endpoint drag", () => {
     }));
     expect(state.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
     expect(state.events.filter(([name]) => name === "rangechange")).toHaveLength(0);
-  });
-
-  test("the older of two pending gestures never wins", async ({ page }) => {
-    await page.evaluate(() => {
-      const picker = document.getElementById("app-drag");
-      picker.source = async (_range, { signal }) => {
-        await new Promise((resolve, reject) => {
-          window.__release = resolve;
-          signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
-            once: true,
-          });
-        });
-        return { dates: {} };
-      };
-    });
-    await drag(page, "2026-09-10", "2026-09-06");
-    await drag(page, "2026-09-10", "2026-09-07");
-    const before = await page.evaluate(() => window.appDrag.gesture());
-    await page.evaluate(() => window.__release());
-    await expect
-      .poll(() => page.evaluate(() => document.getElementById("app-drag").range))
-      .toEqual({ start: "2026-09-07", end: "2026-09-15" });
-    const after = await page.evaluate(() => window.appDrag.gesture());
-    expect(after).toBe(before);
   });
 
   test("pointercancel abandons the gesture", async ({ page }) => {
@@ -135,31 +115,6 @@ test.describe("app-owned endpoint drag", () => {
     }));
     expect(state.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
     expect(state.events).toEqual([]);
-  });
-
-  test("a range change during availability supersedes the gesture", async ({ page }) => {
-    await page.evaluate(() => {
-      const picker = document.getElementById("app-drag");
-      picker.source = async (_range, { signal }) => {
-        await new Promise((resolve, reject) => {
-          window.__release = resolve;
-          signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
-            once: true,
-          });
-        });
-        return { dates: {} };
-      };
-    });
-    await drag(page, "2026-09-10", "2026-09-06");
-    await page.evaluate(() => {
-      document.getElementById("app-drag").range = { start: "2026-09-01", end: "2026-09-20" };
-    });
-    const beforeRelease = await page.evaluate(() => window.appDrag.events.slice());
-    await page.evaluate(() => window.__release());
-    await expect
-      .poll(() => page.evaluate(() => document.getElementById("app-drag").range))
-      .toEqual({ start: "2026-09-01", end: "2026-09-20" });
-    expect(await page.evaluate(() => window.appDrag.events.slice())).toEqual(beforeRelease);
   });
 
   test("a lost pointer capture abandons the gesture", async ({ page }) => {

@@ -305,32 +305,16 @@ function earlier(a, b) {
  * @returns {() => void}
  */
 export function linkDateRange(start, end) {
-  // Constraint ownership: the author owns the base bounds, the link owns only
-  // the induced bounds it writes. The last value the link applied is kept so
-  // an author change made after linking is adopted as the new base instead
-  // of being overwritten by the captured one. One ambiguity is accepted and
-  // documented: assigning the author bound exactly the value the link last
-  // applied is indistinguishable from the link's own write, so it is treated
-  // as link-owned until the next divergent assignment.
-  let baseStartMax = start.max;
-  let baseEndMin = end.min;
-  let appliedStartMax = start.max;
-  let appliedEndMin = end.min;
-
-  /** Adopt any author bound that diverged from what the link last applied. */
-  const adoptAuthorBounds = () => {
-    if (end.min !== appliedEndMin) baseEndMin = end.min;
-    if (start.max !== appliedStartMax) baseStartMax = start.max;
-  };
+  // The `start.max` and `end.min` present now are the author's base bounds.
+  // While linked, the link owns both properties; cleanup restores the bases.
+  const baseStartMax = start.max;
+  const baseEndMin = end.min;
 
   const sync = () => {
-    adoptAuthorBounds();
     const startValue = typeof start.value === "string" && isDate(start.value) ? start.value : "";
     const endValue = typeof end.value === "string" && isDate(end.value) ? end.value : "";
     end.min = later(baseEndMin, startValue);
     start.max = earlier(baseStartMax, endValue);
-    appliedEndMin = end.min;
-    appliedStartMax = start.max;
     void start.validate();
     void end.validate();
   };
@@ -342,10 +326,7 @@ export function linkDateRange(start, end) {
   return () => {
     start.removeEventListener("valuechange", sync);
     end.removeEventListener("valuechange", sync);
-    // Restore the author bases only where the bound is still the link's own
-    // value; an author change since the last sync stays in place.
-    adoptAuthorBounds();
-    if (start.max === appliedStartMax) start.max = baseStartMax;
-    if (end.min === appliedEndMin) end.min = baseEndMin;
+    start.max = baseStartMax;
+    end.min = baseEndMin;
   };
 }

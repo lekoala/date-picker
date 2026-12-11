@@ -10,6 +10,7 @@ export default {
   invalidDate: "Voer een geldige datum in",
   outOfRangeDate: "Datum buiten het toegestane bereik",
   unavailableDate: "Deze datum is niet beschikbaar",
+  checkingDate: "Beschikbaarheid van de datum wordt gecontroleerd…",
   formatHint: "Formaat",
   week: "Week",
   rangeStart: "Begin van bereik",

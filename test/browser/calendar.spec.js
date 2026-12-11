@@ -158,20 +158,24 @@ test("disconnecting during dateactivate prevents selection and commit events", a
   });
 });
 
-test("an activation cannot cross a disconnect and reconnect", async ({ page }) => {
-  const state = await page.evaluate(async () => {
+test("a dateactivate listener that reconnects the calendar still ends the activation", async ({ page }) => {
+  const state = await page.evaluate(() => {
     const calendar = document.createElement("date-calendar");
     calendar.selection = "single";
+    calendar.value = "2026-09-09";
     calendar.display = "2026-09";
-    let activations = 0;
-    calendar.addEventListener("dateactivate", () => activations++);
     document.body.append(calendar);
-    const pending = calendar.activateDate("2026-09-10");
-    calendar.remove();
-    document.body.append(calendar);
-    return { accepted: await pending, activations, value: calendar.value };
+    const events = [];
+    // Disconnect is teardown even when the element comes straight back: the
+    // activation belonged to the old session.
+    calendar.addEventListener("dateactivate", () => document.body.append(calendar), { once: true });
+    for (const type of ["datechange", "change"]) {
+      calendar.addEventListener(type, () => events.push(type));
+    }
+    const accepted = calendar.activateDate("2026-09-10");
+    return { accepted, connected: calendar.isConnected, value: calendar.value, events };
   });
-  expect(state).toEqual({ accepted: false, activations: 0, value: "" });
+  expect(state).toEqual({ accepted: false, connected: true, value: "2026-09-09", events: [] });
 });
 
 test("a focus microtask cannot steal focus after reconnect", async ({ page }) => {
@@ -690,6 +694,62 @@ test("constraints disable prev/next and dim them visually", async ({ page }) => 
   await expect(page.locator("#inline .dp-prev")).toHaveCSS("opacity", "1");
 });
 
+test("a month button reaching its bound keeps focus and becomes inert", async ({ page }) => {
+  const calendar = page.locator("#constrained");
+  const next = page.locator("#constrained .dp-next");
+  await calendar.evaluate((element) => {
+    element.max = "2026-10-31";
+    element.focusedDate = "2026-09-10";
+  });
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect(calendar).toHaveAttribute("display", "2026-10");
+  // The button that reached the bound keeps keyboard focus: it is announced
+  // as unavailable instead of being removed from the focus order.
+  await expect(next).toBeFocused();
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  expect(await next.evaluate((button) => /** @type {HTMLButtonElement} */ (button).disabled)).toBe(false);
+  const focusedDate = await calendar.evaluate((element) => element.focusedDate);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await expect(next).toBeFocused();
+  // Playwright treats aria-disabled as not actionable; a real pointer click
+  // on the inert button is exactly what is under test. Focus is not asserted
+  // after it: WebKit never focuses a clicked button, enabled or not.
+  await next.click({ force: true });
+  await expect(calendar).toHaveAttribute("display", "2026-10");
+  // An inert bound moves nothing, not even the keyboard target.
+  expect(await calendar.evaluate((element) => element.focusedDate)).toBe(focusedDate);
+  await expect(next).toHaveCSS("opacity", "0.45");
+  await expect(next).toHaveCSS("cursor", "not-allowed");
+});
+
+test("forced colors grey out an unavailable default-skin month button", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "forced-colors assertions follow the Chromium capture pipeline");
+  await page.emulateMedia({ forcedColors: "active" });
+  const calendar = page.locator("#constrained");
+  await calendar.evaluate((element) => {
+    element.min = "2026-08-01";
+    element.max = "2026-09-30";
+    element.display = "2026-09";
+  });
+  const prev = page.locator("#constrained .dp-prev");
+  const next = page.locator("#constrained .dp-next");
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  await expect(prev).not.toHaveAttribute("aria-disabled", /.*/);
+  const enabled = await prev.evaluate((element) => getComputedStyle(element).color);
+  const grey = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "GrayText";
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  expect(enabled).not.toBe(grey);
+  await expect(next).toHaveCSS("color", grey);
+});
+
 test("weekends can be disabled without disappearing from keyboard navigation", async ({ page }) => {
   const saturday = page.locator('#constrained .dp-day[data-date="2026-09-05"]');
   await expect(saturday).toHaveAttribute("aria-disabled", "true");
@@ -1017,6 +1077,25 @@ test("fixed weeks at December 9999 keep full valid rows without padding past the
   expect(result.display).toBe("9999-12");
 });
 
+test("Next is unavailable when the next month cannot be rendered", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const calendar = document.createElement("date-calendar");
+    calendar.firstDay = 1;
+    calendar.display = "9999-10";
+    document.body.append(calendar);
+    const next = calendar.querySelector(".dp-next");
+    const october = next.getAttribute("aria-disabled");
+    calendar.nextMonth();
+    const display = calendar.display;
+    // A Monday-first December 9999 would need days past 9999-12-31: the
+    // display clamps it back to November, so Next cannot move from there.
+    const november = calendar.querySelector(".dp-next").getAttribute("aria-disabled");
+    calendar.nextMonth();
+    return { october, display, november, after: calendar.display };
+  });
+  expect(result).toEqual({ october: null, display: "9999-11", november: "true", after: "9999-11" });
+});
+
 test("the year input accepts 9999 and clamps an unrenderable December", async ({ page }) => {
   const year = page.locator("#inline .dp-year-input");
   await expect(year).toHaveAttribute("min", "1");
@@ -1139,62 +1218,6 @@ test("cancelling dateactivate after an outside-month click still renders the nav
   expect(result.heading).toContain("August 2026");
   expect(result.value).toBe("2026-09-10");
   expect(result.roving).toBe("2026-08-31");
-});
-
-test("a pending activation never overwrites a newer programmatic value", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const calendar = document.createElement("date-calendar");
-    calendar.display = "2026-09";
-    let release = () => {};
-    let gate = new Promise((resolve) => {
-      release = resolve;
-    });
-    calendar.source = (_range, { signal }) =>
-      new Promise((resolve, reject) => {
-        gate.then(resolve);
-        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
-          once: true,
-        });
-      });
-    document.body.append(calendar);
-    const changes = [];
-    calendar.addEventListener("datechange", (event) => changes.push(event.detail.value));
-
-    const first = calendar.activateDate("2026-09-12");
-    calendar.value = "2026-09-20";
-    release();
-    const firstResult = await first;
-    const afterFirst = { result: firstResult, value: calendar.value, changes: [...changes] };
-
-    // Reassigning the same value is still a newer programmatic intention.
-    gate = new Promise((resolve) => {
-      release = resolve;
-    });
-    // A fresh month range is needed so ensureDate actually waits again.
-    const second = calendar.activateDate("2026-10-12");
-    calendar.value = "2026-09-20";
-    release();
-    const secondResult = await second;
-    const afterSecond = { result: secondResult, value: calendar.value, changes: [...changes] };
-
-    // A listener that assigns value during dateactivate supersedes the commit.
-    calendar.source = async () => ({ dates: {} });
-    calendar.addEventListener(
-      "dateactivate",
-      () => {
-        calendar.value = "2026-09-21";
-      },
-      { once: true },
-    );
-    const thirdResult = await calendar.activateDate("2026-09-12");
-    const afterThird = { result: thirdResult, value: calendar.value, changes: [...changes] };
-    calendar.remove();
-    return { afterFirst, afterSecond, afterThird };
-  });
-  expect(result.afterFirst).toEqual({ result: false, value: "2026-09-20", changes: [] });
-  expect(result.afterSecond.result).toBe(false);
-  expect(result.afterSecond.value).toBe("2026-09-20");
-  expect(result.afterThird).toEqual({ result: false, value: "2026-09-21", changes: [] });
 });
 
 test("arrow keys at the canonical edges are consumed without throwing", async ({ page }) => {

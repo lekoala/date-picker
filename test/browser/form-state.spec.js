@@ -41,39 +41,6 @@ test.describe("form lifecycle and ownership", () => {
     expect(result.message.trim()).not.toBe("");
   });
 
-  test("a commit pending at disconnect cannot write into the reconnected picker", async ({ page }) => {
-    const state = await page.evaluate(async () => {
-      const picker = document.getElementById("reset-picker");
-      const input = /** @type {HTMLInputElement} */ (document.getElementById("reset-date"));
-      const events = [];
-      picker.addEventListener("valuechange", (event) => events.push(event.detail.value));
-      // Emptying the text commits through a microtask; no source is involved.
-      input.value = "";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("blur"));
-      // Moving the element tears the controllers down and rebuilds them.
-      const parent = picker.parentNode;
-      const next = picker.nextSibling;
-      picker.remove();
-      parent.insertBefore(picker, next);
-      picker.value = "2026-09-20";
-      await Promise.resolve();
-      await Promise.resolve();
-      return {
-        value: picker.value,
-        text: input.value,
-        hidden: picker.querySelector('input[type="hidden"]')?.value,
-        events,
-      };
-    });
-    expect(state).toEqual({
-      value: "2026-09-20",
-      text: "20/09/2026",
-      hidden: "2026-09-20",
-      events: ["2026-09-20"],
-    });
-  });
-
   test("form reset clears a field that had no default", async ({ page }) => {
     await page.fill("#min-date", "12/09/2026");
     await page.locator("#min-date").blur();
@@ -257,60 +224,6 @@ test.describe("form lifecycle and ownership", () => {
     const hidden = page.locator('#alt-picker input[type="hidden"][name="extern"]');
     await expect(hidden).toHaveAttribute("form", "alt-form");
     expect(await hidden.evaluate((element) => element.form?.id)).toBe("alt-form");
-  });
-
-  test("later visible-input name changes never touch the canonical hidden field", async ({ page }) => {
-    await page.evaluate(() => {
-      document.getElementById("reset-date").name = "renamed";
-    });
-    await page.click("#submit-btn");
-    // The hidden canonical field takes the new name; the visible input is
-    // stripped of name so the payload holds a single ISO value.
-    await expect(page.locator("#demo-out")).toHaveText("renamed=2026-09-06");
-  });
-
-  test('clearing the visible name with name="" removes the submission name', async ({ page }) => {
-    await page.evaluate(async () => {
-      document.getElementById("reset-date").name = "";
-      // The attribute observer delivers asynchronously.
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    const state = await page.evaluate(() => {
-      const input = document.getElementById("reset-date");
-      const hidden = document.querySelector('#reset-picker input[type="hidden"]');
-      return {
-        visibleName: input.getAttribute("name"),
-        hiddenName: hidden?.getAttribute("name"),
-        hiddenValue: hidden?.value,
-        submitted: new FormData(document.getElementById("demo-form")).get("date"),
-      };
-    });
-    // The canonical value is kept; only its submission name is gone.
-    expect(state.visibleName).toBeNull();
-    expect(state.hiddenName).toBeNull();
-    expect(state.hiddenValue).toBe("2026-09-06");
-    expect(state.submitted).toBeNull();
-    await page.click("#submit-btn");
-    await expect(page.locator("#demo-out")).toHaveText("");
-    // Renaming again reattaches the same canonical value under the new name.
-    await page.evaluate(async () => {
-      document.getElementById("reset-date").name = "restored";
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    await page.click("#submit-btn");
-    await expect(page.locator("#demo-out")).toHaveText("restored=2026-09-06");
-  });
-
-  test("teardown restores the current submission name, never a cleared one", async ({ page }) => {
-    const state = await page.evaluate(async () => {
-      const picker = document.getElementById("reset-picker");
-      const input = document.getElementById("reset-date");
-      input.name = "";
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      picker.remove();
-      return { name: input.getAttribute("name"), value: input.value };
-    });
-    expect(state.name).toBeNull();
   });
 
   test("generated placeholder/inputmode markers do not outlive a disconnect", async ({ page }) => {

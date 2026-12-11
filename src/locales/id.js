@@ -10,6 +10,7 @@ export default {
   invalidDate: "Masukkan tanggal yang valid",
   outOfRangeDate: "Tanggal di luar rentang yang diizinkan",
   unavailableDate: "Tanggal ini tidak tersedia",
+  checkingDate: "Memeriksa ketersediaan tanggal…",
   formatHint: "Format",
   week: "Minggu",
   rangeStart: "Awal rentang",

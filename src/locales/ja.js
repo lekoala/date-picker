@@ -10,6 +10,7 @@ export default {
   invalidDate: "有効な日付を入力してください",
   outOfRangeDate: "許可された範囲外の日付です",
   unavailableDate: "この日付は利用できません",
+  checkingDate: "日付の空き状況を確認しています…",
   formatHint: "形式",
   week: "週",
   rangeStart: "範囲の開始",

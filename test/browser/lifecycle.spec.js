@@ -43,8 +43,8 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/test/fixtures/lifecycle.html");
 });
 
-test("#1 a newer typed date supersedes a pending commit", async ({ page }) => {
-  await page.evaluate(() => {
+test("#1 editing a pending draft leaves the new draft uncommitted when the load ends", async ({ page }) => {
+  const pending = await page.evaluate(() => {
     const picker = document.getElementById("life-single");
     picker.value = "";
     picker.calendar.display = "2026-09";
@@ -53,18 +53,21 @@ test("#1 a newer typed date supersedes a pending commit", async ({ page }) => {
     input.value = "2026-09-06";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     // Setting the source clears the month cache, starts a gated load and
-    // revalidates: the commit of 2026-09-06 is now suspended on it.
+    // validates: 2026-09-06 is now a pending draft.
     picker.source = window.__source;
+    const message = input.validationMessage;
     input.value = "2026-09-07";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    return message;
   });
+  expect(pending).toBe("Checking date availability…");
   await settle(page);
-  await expect
-    .poll(() => page.evaluate(() => document.getElementById("life-single").value))
-    .toBe("2026-09-07");
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  // The load only updates availability: the draft the user is still editing
+  // was never committed, so nothing is applied and nothing is announced.
   const state = await snapshotSingle(page);
-  expect(state).toMatchObject({ text: "2026-09-07", hidden: "2026-09-07", valid: true });
-  expect(state.events).toEqual([["valuechange", "2026-09-07"]]);
+  expect(state).toMatchObject({ value: "", text: "2026-09-07", hidden: "", valid: false });
+  expect(state.events).toEqual([]);
 });
 
 test("#2 a programmatic value supersedes a pending commit", async ({ page }) => {
@@ -88,7 +91,7 @@ test("#2 a programmatic value supersedes a pending commit", async ({ page }) => 
   expect(state.events).toEqual([["valuechange", "2026-09-20"]]);
 });
 
-test("#3 closing the popup drops a pending grid activation", async ({ page }) => {
+test("#3 a grid pick on a month still loading is ignored and never replayed", async ({ page }) => {
   await page.evaluate(() => {
     const picker = document.getElementById("life-single");
     picker.value = "2026-09-06";
@@ -105,7 +108,7 @@ test("#3 closing the popup drops a pending grid activation", async ({ page }) =>
   expect(state.events).toEqual([]);
 });
 
-test("#4 switching the active range bound drops the pending activation", async ({ page }) => {
+test("#4 a range pick ignored on a loading month never lands on the other bound", async ({ page }) => {
   await page.evaluate(() => {
     const picker = document.getElementById("life-range");
     picker.range = { start: "2026-09-10", end: "" };
@@ -191,7 +194,7 @@ test("#7 a reconnected picker never resumes the old session", async ({ page }) =
   expect(state.events).toEqual([["valuechange", "2026-09-20"]]);
 });
 
-test("#8 closing the popup drops a pending range activation", async ({ page }) => {
+test("#8 a range pick ignored on a loading month is not replayed after close", async ({ page }) => {
   await page.evaluate(() => {
     const picker = document.getElementById("life-range");
     picker.range = { start: "2026-09-10", end: "" };
@@ -274,7 +277,7 @@ test("#11 explicit validate() still applies on a readonly field", async ({ page 
   expect(state.events).toEqual([["valuechange", "2026-09-06"]]);
 });
 
-test("#12 teardown restores native fallback: validity, placeholder and inputmode", async ({ page }) => {
+test("#12 teardown hands back a working native field", async ({ page }) => {
   const state = await page.evaluate(async () => {
     const picker = document.getElementById("life-single");
     const input = document.getElementById("life-single-input");
@@ -283,42 +286,79 @@ test("#12 teardown restores native fallback: validity, placeholder and inputmode
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 30));
-    const during = { valid: input.checkValidity(), placeholder: input.getAttribute("placeholder") };
+    const during = {
+      valid: input.checkValidity(),
+      ariaInvalid: input.getAttribute("aria-invalid"),
+      placeholder: input.getAttribute("placeholder"),
+      name: input.getAttribute("name"),
+    };
     picker.remove();
     return {
       during,
       after: {
         valid: input.checkValidity(),
         message: input.validationMessage,
+        ariaInvalid: input.getAttribute("aria-invalid"),
         placeholder: input.getAttribute("placeholder"),
         inputmode: input.getAttribute("inputmode"),
+        role: input.getAttribute("role"),
         name: input.getAttribute("name"),
+        hidden: picker.querySelector('input[type="hidden"]'),
+        text: input.value,
       },
     };
   });
   expect(state.during.valid).toBe(false);
-  expect(state.after.valid).toBe(true);
-  expect(state.after.message).toBe("");
-  expect(state.after.placeholder).toBeNull();
-  expect(state.after.inputmode).toBeNull();
-  expect(state.after.name).toBe("single");
+  expect(state.during.ariaInvalid).toBe("true");
+  expect(state.during.placeholder).not.toBeNull();
+  expect(state.during.name).toBeNull();
+  // Connect-time name back, component validity and generated attributes gone,
+  // the user's text kept.
+  expect(state.after).toEqual({
+    valid: true,
+    message: "",
+    ariaInvalid: null,
+    placeholder: null,
+    inputmode: null,
+    role: null,
+    name: "single",
+    hidden: null,
+    text: "not-a-date",
+  });
 });
 
-test("#13 resetting only the end bound's form restores only that bound", async ({ page }) => {
-  await page.evaluate(async () => {
-    const picker = document.getElementById("life-range");
-    window.__events.length = 0;
-    picker.range = { start: "2026-09-10", end: "2026-09-25" };
-    // Move the end field into the other form, then reset that form.
-    document.getElementById("life-end").setAttribute("form", "single-form");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    document.getElementById("life-reset").click();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+test("#13 range bounds in two forms stay native with a warning", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const warnings = [];
+    const warn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(" "));
+    const picker = document.createElement("date-picker");
+    picker.setAttribute("range", "");
+    picker.innerHTML = `
+      <input data-range-start name="from" value="2026-09-10" form="single-form">
+      <input data-range-end name="to" value="2026-09-15" form="range-form">`;
+    document.body.append(picker);
+    console.warn = warn;
+    const [start, end] = picker.querySelectorAll("input");
+    return {
+      warnings,
+      names: [start.getAttribute("name"), end.getAttribute("name")],
+      texts: [start.value, end.value],
+      hidden: picker.querySelectorAll('input[type="hidden"]').length,
+      triggers: picker.querySelectorAll("button").length,
+      role: start.getAttribute("role"),
+    };
   });
-  const state = await snapshotRange(page);
-  expect(state.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
-  expect(state.texts[1]).toBe("2026-09-15");
-  expect(state.hidden).toEqual(["2026-09-10", "2026-09-15"]);
+  expect(state.warnings).toEqual([
+    "<date-picker range> bounds must belong to the same form; leaving them native",
+  ]);
+  expect(state).toMatchObject({
+    names: ["from", "to"],
+    texts: ["2026-09-10", "2026-09-15"],
+    hidden: 0,
+    triggers: 0,
+    role: null,
+  });
 });
 
 test("#14 a cancelled reset restores no range bound", async ({ page }) => {
@@ -336,15 +376,16 @@ test("#14 a cancelled reset restores no range bound", async ({ page }) => {
   expect(state.endText).toBe("25/09/2026");
 });
 
-test("#15 disabling during a pending non-user validation writes no hidden or validity", async ({ page }) => {
+test("#15 a field disabled while pending is skipped, then re-reads the current state", async ({ page }) => {
   const state = await page.evaluate(async () => {
     const picker = document.getElementById("life-single");
     const input = document.getElementById("life-single-input");
     picker.value = "2026-09-01";
     picker.calendar.display = "2026-09";
     window.__events.length = 0;
-    // Direct text write: the hidden ISO still holds the canonical value.
+    // Typed draft: validation makes it pending.
     input.value = "2026-09-06";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     picker.source = window.__source;
     const pending = picker.validate();
     input.disabled = true;
@@ -352,18 +393,25 @@ test("#15 disabling during a pending non-user validation writes no hidden or val
     window.__settle(10);
     await pending;
     await new Promise((resolve) => setTimeout(resolve, 30));
+    // A disabled field is barred from validation: the load wrote nothing.
     const during = {
       hidden: picker.querySelector('input[type="hidden"]')?.value,
       ariaInvalid: input.getAttribute("aria-invalid"),
-      message: input.validationMessage,
     };
     input.disabled = false;
-    return { during, validAfterEnable: input.checkValidity(), value: picker.value };
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      during,
+      after: { valid: input.checkValidity(), message: input.validationMessage },
+      value: picker.value,
+      events: window.__events.slice(),
+    };
   });
-  expect(state.during.hidden).toBe("2026-09-01");
-  expect(state.during.ariaInvalid).toBeNull();
-  expect(state.validAfterEnable).toBe(true);
+  expect(state.during).toEqual({ hidden: "", ariaInvalid: null });
+  // Re-enabled, the draft is judged on what is known now: outside `min`.
+  expect(state.after).toEqual({ valid: false, message: "Date outside the allowed range" });
   expect(state.value).toBe("2026-09-01");
+  expect(state.events).toEqual([]);
 });
 
 test("#16 a stale range validate writes no validity after reconnect", async ({ page }) => {
@@ -401,45 +449,249 @@ test("#16 a stale range validate writes no validity after reconnect", async ({ p
   expect(state.result).toBe(false);
 });
 
-test("#17 teardown removes aria-invalid even when the validity message was cleared externally", async ({
+test("#19 an application value keeps its ISO while loading and when the source refuses it", async ({
   page,
 }) => {
   const state = await page.evaluate(async () => {
     const picker = document.getElementById("life-single");
     const input = document.getElementById("life-single-input");
-    picker.value = "";
-    input.value = "not-a-date";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    const during = { ariaInvalid: input.getAttribute("aria-invalid"), valid: input.checkValidity() };
-    // The application clears the custom validity itself before disconnect.
-    input.setCustomValidity("");
-    picker.remove();
+    const hidden = () => picker.querySelector('input[type="hidden"]')?.value;
+    picker.calendar.display = "2026-09";
+    picker.source = () =>
+      new Promise((resolve) => {
+        window.__refuse = () => resolve({ dates: { "2026-09-15": { disabled: true } } });
+      });
+    window.__events.length = 0;
+    picker.value = "2026-09-15";
+    const loading = { hidden: hidden(), valid: input.checkValidity() };
+    window.__refuse();
+    await new Promise((resolve) => setTimeout(resolve, 20));
     return {
-      during,
-      after: { ariaInvalid: input.getAttribute("aria-invalid"), valid: input.checkValidity() },
+      loading,
+      refused: {
+        value: picker.value,
+        hidden: hidden(),
+        message: input.validationMessage,
+        ariaInvalid: input.getAttribute("aria-invalid"),
+      },
+      events: window.__events.slice(1),
     };
   });
-  expect(state.during).toEqual({ ariaInvalid: "true", valid: false });
-  expect(state.after).toEqual({ ariaInvalid: null, valid: true });
+  // Trusted: the value is submitted as provided while its month loads.
+  expect(state.loading).toEqual({ hidden: "2026-09-15", valid: true });
+  // A load never changes what is submitted; it only reports the refusal.
+  expect(state.refused).toEqual({
+    value: "2026-09-15",
+    hidden: "2026-09-15",
+    message: "This date is unavailable",
+    ariaInvalid: "true",
+  });
+  expect(state.events).toEqual([]);
 });
 
-test("#18 resetting one bound's form does not commit the other bound's draft", async ({ page }) => {
-  await page.evaluate(async () => {
-    const picker = document.getElementById("life-range");
-    window.__events.length = 0;
-    picker.range = { start: "2026-09-10", end: "2026-09-25" };
-    const start = document.getElementById("life-start");
-    start.value = "2026-09-20";
-    start.dispatchEvent(new Event("input", { bubbles: true }));
-    document.getElementById("life-end").setAttribute("form", "single-form");
+test("#20 a failed load turns a pending draft invalid and is not retried", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    picker.calendar.display = "2026-09";
+    let calls = 0;
+    /** @type {Array<(error: Error) => void>} */
+    const failures = [];
+    picker.source = () =>
+      new Promise((_resolve, reject) => {
+        calls += 1;
+        failures.push(reject);
+      });
+    input.value = "2026-09-06";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("blur"));
+    const pending = { message: input.validationMessage, ariaInvalid: input.getAttribute("aria-invalid") };
+    const callsBefore = calls;
+    for (const fail of failures.splice(0)) fail(new Error("backend unavailable"));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    document.getElementById("life-reset").click();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    return {
+      pending,
+      failed: { message: input.validationMessage, ariaInvalid: input.getAttribute("aria-invalid") },
+      retried: calls - callsBefore,
+      value: picker.value,
+    };
   });
-  const state = await snapshotRange(page);
-  expect(state.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
-  expect(state.texts).toEqual(["2026-09-20", "2026-09-15"]);
-  expect(state.hidden).toEqual(["", "2026-09-15"]);
+  expect(state.pending).toEqual({ message: "Checking date availability…", ariaInvalid: null });
+  expect(state.failed).toEqual({ message: "This date is unavailable", ariaInvalid: "true" });
+  expect(state.retried).toBe(0);
+  expect(state.value).toBe("2026-09-01");
+});
+
+test("#21 a date outside min is refused at once, without a load", async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    picker.calendar.display = "2026-09";
+    picker.min = "2026-09-10";
+    let calls = 0;
+    picker.source = () => {
+      calls += 1;
+      return new Promise(() => {});
+    };
+    const callsBefore = calls;
+    input.value = "2026-09-03";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("blur"));
+    return { message: input.validationMessage, calls: calls - callsBefore };
+  });
+  expect(state).toEqual({ message: "Date outside the allowed range", calls: 0 });
+});
+
+test("#22 range validate() waits for two unknown months, one at a time", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.getElementById("life-range");
+    const start = document.getElementById("life-start");
+    const end = document.getElementById("life-end");
+    picker.calendar.display = "2026-09";
+    picker.source = window.__source;
+    window.__events.length = 0;
+    start.value = "2026-09-12";
+    start.dispatchEvent(new Event("input", { bubbles: true }));
+    end.value = "2026-11-20";
+    end.dispatchEvent(new Event("input", { bubbles: true }));
+    const result = picker.validate();
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+    await tick();
+    const inFlight = window.__pending.length;
+    window.__settle(1);
+    await tick();
+    const afterFirst = { range: picker.range, inFlight: window.__pending.length };
+    window.__settle(1);
+    return { inFlight, afterFirst, valid: await result, range: picker.range, calls: window.__calls };
+  });
+  // The calendar runs one load at a time: November is requested only once
+  // September has settled, so neither load cancels the other.
+  expect(state.inFlight).toBe(1);
+  expect(state.afterFirst).toEqual({ range: { start: "2026-09-12", end: "2026-09-15" }, inFlight: 1 });
+  expect(state.valid).toBe(true);
+  expect(state.range).toEqual({ start: "2026-09-12", end: "2026-11-20" });
+});
+
+test("#23 an unparsable authored value is kept as a draft and judged by the connection validation", async ({
+  page,
+}) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.createElement("date-picker");
+    picker.setAttribute("locale", "en-CA");
+    picker.innerHTML = '<input name="draft" value="garbage">';
+    const events = [];
+    picker.addEventListener("valuechange", (event) => events.push(event.detail.value));
+    document.getElementById("single-form").append(picker);
+    const input = picker.querySelector("input:not([type=hidden])");
+    const hidden = picker.querySelector('input[type="hidden"][name="draft"]');
+    const snapshot = () => ({
+      text: input.value,
+      value: picker.value,
+      hidden: hidden.value,
+      message: input.validationMessage,
+      ariaInvalid: input.getAttribute("aria-invalid"),
+    });
+    const connected = snapshot();
+    const valid = await picker.validate();
+    const validated = snapshot();
+    // Editing ends the failure announcement; the gate holds until a commit.
+    input.value = "2026-09";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const editing = snapshot();
+    input.value = "2026-09-12";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return {
+      invalidDate: picker.messages.invalidDate,
+      connected,
+      valid,
+      validated,
+      editing,
+      fixed: snapshot(),
+      events,
+    };
+  });
+  // Kept like typed text, then committed by the connection validation: no
+  // ISO, the gate holds and the failure is announced.
+  expect(state.connected).toEqual({
+    text: "garbage",
+    value: "",
+    hidden: "",
+    message: state.invalidDate,
+    ariaInvalid: "true",
+  });
+  expect(state.valid).toBe(false);
+  expect(state.validated).toEqual(state.connected);
+  expect(state.editing).toMatchObject({
+    value: "",
+    hidden: "",
+    message: state.invalidDate,
+    ariaInvalid: null,
+  });
+  expect(state.fixed).toEqual({
+    text: "2026-09-12",
+    value: "2026-09-12",
+    hidden: "2026-09-12",
+    message: "",
+    ariaInvalid: null,
+  });
+  expect(state.events).toEqual(["2026-09-12"]);
+});
+
+test("#24 a value assigned by a valuechange listener is the last word after a grid pick", async ({
+  page,
+}) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    const log = [];
+    picker.addEventListener("valuechange", (event) => {
+      log.push(["valuechange", event.detail.value]);
+      if (event.detail.value === "2026-09-20") picker.value = "2026-09-25";
+    });
+    input.addEventListener("change", () => log.push(["change", picker.value]));
+    // The popup calendar is internal: it emits no selection notification.
+    picker.calendar.addEventListener("datechange", () => log.push(["datechange"]));
+    picker.calendar.display = "2026-09";
+    picker.show();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    picker.querySelector('.dp-day[data-date="2026-09-20"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return {
+      log,
+      value: picker.value,
+      text: input.value,
+      hidden: picker.querySelector('input[type="hidden"]').value,
+      calendar: picker.calendar.value,
+      selected: [...picker.querySelectorAll('.dp-day[aria-selected="true"]')].map(
+        (cell) => cell.dataset.date,
+      ),
+    };
+  });
+  expect(state.log).toEqual([
+    ["valuechange", "2026-09-20"],
+    ["valuechange", "2026-09-25"],
+    ["change", "2026-09-25"],
+  ]);
+  expect(state).toMatchObject({
+    value: "2026-09-25",
+    text: "2026-09-25",
+    hidden: "2026-09-25",
+    calendar: "2026-09-25",
+    selected: ["2026-09-25"],
+  });
+});
+
+test("#25 the picker owns aria-invalid from connect", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.createElement("date-picker");
+    picker.setAttribute("locale", "en-CA");
+    picker.innerHTML = '<input name="owned" value="2026-09-12" aria-invalid="true">';
+    document.getElementById("single-form").append(picker);
+    await picker.validate();
+    const input = picker.querySelector("input:not([type=hidden])");
+    return { ariaInvalid: input.getAttribute("aria-invalid"), valid: input.checkValidity() };
+  });
+  // A valid value: the authored marker is replaced by the picker's own state.
+  expect(state).toEqual({ ariaInvalid: null, valid: true });
 });

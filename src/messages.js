@@ -10,6 +10,7 @@ export const DEFAULT_MESSAGES = {
   invalidDate: "Enter a valid date",
   outOfRangeDate: "Date outside the allowed range",
   unavailableDate: "This date is unavailable",
+  checkingDate: "Checking date availability…",
   formatHint: "Format",
   week: "Week",
   rangeStart: "Range start",

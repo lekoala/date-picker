@@ -154,7 +154,7 @@
     "shot:forced-colors:important": "bun scripts/forced-colors-shot.js /demo/index.html --scenario important --out-dir tmp/forced-colors-important",
     "shot:forced-colors:important:dark": "bun scripts/forced-colors-shot.js /demo/index.html --scheme dark --scenario important --out-dir tmp/forced-colors-important-dark",
     "check": "bun run test:syntax && bun run lint && bun run typecheck && bun run test",
-    "verify": "bun run check && bun run sync && bun run test:types && bun run check:generated && bun run check:package",
+    "verify": "bun run check && bun run check:generated && bun run test:types && bun run check:package",
     "check:all": "bun run verify && bun run test:browser:all && bun run test:dist",
     "check:generated": "bun scripts/check-generated.js",
     "check:package": "bun scripts/check-package.js",

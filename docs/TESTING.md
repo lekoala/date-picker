@@ -57,7 +57,7 @@ Control-label assertions read the element's effective `messages` dictionary inst
 
 ## Evidence bar
 
-A test for a defect fails before the fix. A finding states the violated invariant, a reproducible scenario reachable through supported usage, the concrete impact, and the failure mode. Unsupported structural mutations are closed by "disconnect and reconnect" (`ARCHITECTURE.md` §11.3). An audit or review that finds no actionable defect is a valid outcome.
+A test for a defect fails before the fix. A finding states the violated invariant, a reproducible scenario reachable through supported usage, the concrete impact, and the failure mode. Unsupported usage (`ARCHITECTURE.md` §11.3) is closed by "do not do that" or "disconnect and reconnect", and the complexity budget in `AGENTS.md` applies. An audit or review that finds no actionable defect is a valid outcome.
 
 ## Core invariants
 

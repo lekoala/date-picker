@@ -1,4 +1,3 @@
-import { activationIntents } from "./activation-intents.js";
 import { CalendarModel } from "./calendar-model.js";
 import {
   getDefaultControlClasses,
@@ -158,18 +157,11 @@ export class DateCalendarElement extends HTMLElement {
     this._renderRoot = null;
     /** @type {DateSource | null} */
     this._source = null;
-    /** Intent the host attached to the next activation of `date`.
-     * @type {{date: string, intent: import("./activation-intents.js").PickIntent} | null} */
-    this._hostIntent = null;
-    /**
-     * Monotonic activation generation (§11.2, newest-intent mechanism).
-     * Incremented by every new activation and by every programmatic `value`
-     * write — including a same-value write — so a pending older activation
-     * can never overwrite a newer intention. Checked after every suspension
-     * and again after `dateactivate` is dispatched, because a listener may
-     * itself assign `value` reentrantly.
-     */
-    this._activationGeneration = 0;
+    /** Host composition hook, called synchronously after an accepted
+     * `dateactivate` has finished dispatching (internal contract with the
+     * picker; not public API).
+     * @type {((date: string, origin: "user" | "api") => void) | null} */
+    this._activationHost = null;
     this._sourceStates = new Map();
     this._loadedRanges = new Set();
     this._loadController = null;
@@ -301,9 +293,6 @@ export class DateCalendarElement extends HTMLElement {
         return;
       }
     }
-    // A value write through the attribute is a programmatic intention too:
-    // it supersedes any pending activation, exactly like the property setter.
-    if (name === "value") this._activationGeneration++;
     this._syncModel();
     // _syncModel may clamp the display (canonical edges): reflect the model
     // back so property, attribute and rendered grid never disagree.
@@ -336,9 +325,6 @@ export class DateCalendarElement extends HTMLElement {
   set value(value) {
     const next = value || "";
     if (next && !isDate(next)) throw new TypeError(`Invalid calendar value: ${next}`);
-    // Invalidate pending activations before the same-value early return: an
-    // assignment is a newer intention even when the value does not change.
-    this._activationGeneration++;
     if (next === this._model.value) {
       this._reflect("value", next);
       return;
@@ -726,12 +712,27 @@ export class DateCalendarElement extends HTMLElement {
 
   /** @public */
   previousMonth() {
+    if (!this._canStepMonth(-1)) return this.display;
     return this._setDisplay(stepMonthKey(this.display, -1) ?? this.display);
   }
 
   /** @public */
   nextMonth() {
+    if (!this._canStepMonth(1)) return this.display;
     return this._setDisplay(stepMonthKey(this.display, 1) ?? this.display);
+  }
+
+  /** Whether stepping `amount` months from `display` reaches a month inside
+   * `min`/`max`. One rule for the action and for the button's
+   * `aria-disabled`, so an inert button never moves the keyboard target.
+   * @param {number} amount */
+  _canStepMonth(amount) {
+    const target = stepMonthKey(this.display, amount);
+    // A month the display would clamp back (a Monday-first December 9999
+    // cannot be rendered) is not a step either.
+    if (target === null || clampDisplayMonth(target, this.firstDay) === this.display) return false;
+    if (amount < 0) return !this.min || target >= monthKey(this.min);
+    return !this.max || target <= monthKey(this.max);
   }
 
   /** @public @param {string} date @param {{moveFocus?:boolean}} [options] */
@@ -854,24 +855,9 @@ export class DateCalendarElement extends HTMLElement {
   }
 
   /**
-   * Hand a host intent to the next activation of `date` (internal contract
-   * with the picker composition; not public API). The intent is consumed by
-   * that activation and tags its events, so a late response is matched to
-   * its own interaction.
-   * @internal
-   * @param {string} date
-   * @param {import("./activation-intents.js").PickIntent} intent
-   */
-  _attachHostIntent(date, intent) {
-    this._hostIntent = { date, intent };
-  }
-
-  /**
    * Project a host-owned value onto the calendar (internal contract with the
    * picker composition). This is a projection of the host's authority, not a
-   * new calendar intention, so it does not bump the activation generation:
-   * the host's own intent generation decides whether a pending activation
-   * still commits, and the activation stays observable through `dateactivate`.
+   * calendar selection: it emits nothing.
    * @internal
    * @param {string} value
    */
@@ -884,77 +870,81 @@ export class DateCalendarElement extends HTMLElement {
   }
 
   /**
-   * Run one explicit activation: availability check, then the cancelable
-   * `dateactivate` seam, then selection. Click, keyboard and any other input
-   * device share this single path, so an application that cancels
-   * `dateactivate` cannot be bypassed by a new interaction.
-   * @public
-   * @param {string} date @returns {Promise<boolean>}
+   * Whether `date` can be activated now, from the data already loaded
+   * (§11.1). Known constraints decide first; a date they allow is `unknown`
+   * while its month has not been loaded from the source.
+   * @internal
+   * @param {string} date @returns {"enabled" | "disabled" | "unknown"}
    */
-  async activateDate(date) {
-    if (!this._connected) return false;
-    const session = this._session;
-    const hostIntent = this._hostIntent?.date === date ? this._hostIntent.intent : undefined;
-    this._hostIntent = null;
-    // Newest-intent generation (§11.2): a programmatic value write, a newer
-    // activation, or a reentrant assignment from a dateactivate listener all
-    // supersede this activation. Re-checked after every suspension and after
-    // the event dispatch, never against a later live value.
-    const generation = ++this._activationGeneration;
-    const signal = session?.signal;
-    const isCurrent = () => generation === this._activationGeneration && signal != null && !signal.aborted;
-    // Every activation carries an outcome object the host can consult after
-    // dispatch: host intents keep their identity, programmatic activations
-    // get a synthetic one the calendar can mark rejected.
-    const outcome = hostIntent ?? { id: 0 };
-    /** @param {Event} event */
-    const tagged = (event) => {
-      activationIntents.set(event, outcome);
-      return event;
-    };
-    // Guarantee remote state before deciding: a date clicked before the
-    // source resolves must not be treated as available, and a cancelled or
-    // failed load must not authorize it either.
-    const confirmed = await this.ensureDate(date);
-    if (!isCurrent()) return false;
+  _availability(date) {
+    if (this.getDateState(date).disabled) return "disabled";
+    if (this._source && !this._isLoaded(date)) return "unknown";
+    return "enabled";
+  }
+
+  /** Whether a completed load covered `date`. @param {string} date */
+  _isLoaded(date) {
+    for (const key of this._loadedRanges) {
+      const [start, end] = key.split("/");
+      if (compareDates(date, start) >= 0 && compareDates(date, end) <= 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Run one explicit activation: availability check, then the cancelable
+   * `dateactivate` request, then selection. Click, keyboard and any other
+   * input device share this single path, so an application that cancels
+   * `dateactivate` cannot be bypassed by a new interaction.
+   *
+   * Synchronous (§11.1): a date whose month is not loaded yet is not
+   * activated and emits nothing; `await ensureDate(date)` first.
+   * @public
+   * @param {string} date @returns {boolean}
+   */
+  activateDate(date) {
+    return this._activate(date, "api");
+  }
+
+  /** @param {string} date @param {"user" | "api"} origin @returns {boolean} */
+  _activate(date, origin) {
+    if (!this._connected || !isDate(date)) return false;
+    const availability = this._availability(date);
+    if (availability === "unknown") {
+      // Nothing is activated or replayed. A user pick asks for the month
+      // again, so a click after a failed load is how the user retries; an
+      // in-flight load of the same month is reused, not restarted.
+      if (origin === "user") void this._loadDisplay(monthKey(date));
+      return false;
+    }
     const state = this.getDateState(date);
-    if (!confirmed || state.disabled) {
-      this.dispatchEvent(tagged(new CustomEvent("dateinvalid", { detail: { date, state }, bubbles: true })));
+    if (availability === "disabled") {
+      this.dispatchEvent(new CustomEvent("dateinvalid", { detail: { date, state }, bubbles: true }));
       return false;
     }
+    const session = this._session;
     const accepted = this.dispatchEvent(
-      tagged(
-        new CustomEvent("dateactivate", {
-          detail: { date, state },
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
+      new CustomEvent("dateactivate", { detail: { date, state }, bubbles: true, cancelable: true }),
     );
-    // A dateactivate listener may have assigned `value` synchronously: that
-    // newer intention wins over this commit, so check again after dispatch
-    // and propagate the rejection to the deferred host commit.
-    if (!accepted || !isCurrent()) {
-      outcome.rejected = true;
-      return false;
-    }
+    // A request listener may cancel; writing state from it is unsupported and
+    // not detected (§11.2). A listener that disconnected the calendar, even
+    // if it reconnected it, ended this session: the activation stops here.
+    if (!accepted || !session || session.signal.aborted || this._session !== session) return false;
     if (this.selection === "single") {
       const previousValue = this._model.value;
       this._model.setValue(date);
       this._reflect("value", date);
       // Projection before notification: paint first, then dispatch, so a
-      // listener assigning a newer value renders last and no stale paint
-      // from this activation can follow it.
-      if (this._connected) {
-        if (monthKey(date) === this.display) this._moveSelectionDom(previousValue, date);
-        else this.render();
-      }
+      // listener assigning a newer value renders last.
+      if (monthKey(date) === this.display) this._moveSelectionDom(previousValue, date);
+      else this.render();
       this.dispatchEvent(new CustomEvent("datechange", { detail: { value: date }, bubbles: true }));
       this.dispatchEvent(new Event("change", { bubbles: true }));
-    } else if (this._connected) {
+    } else if (monthKey(date) !== this.display) {
       // selection="none": keep activation observable without touching value.
-      if (monthKey(date) !== this.display) this.render();
+      this.render();
     }
+    this._activationHost?.(date, origin);
     return true;
   }
 
@@ -978,7 +968,7 @@ export class DateCalendarElement extends HTMLElement {
     // emits displaychange. Cancelling the activation below does not cancel
     // this navigation — the render already reflects the model.
     this.focusDate(date, { moveFocus: false });
-    void this.activateDate(date);
+    this._activate(date, "user");
   }
 
   /** @param {Event} event */
@@ -1026,7 +1016,7 @@ export class DateCalendarElement extends HTMLElement {
     const date = target.dataset.date || this.focusedDate;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      void this.activateDate(date);
+      this._activate(date, "user");
       return;
     }
     // Movement primitives live in CalendarModel; the DOM only syncs render/focus.
@@ -1080,10 +1070,10 @@ export class DateCalendarElement extends HTMLElement {
     const boundMax = this.max;
     const minMonth = boundMin ? monthKey(boundMin) : "";
     const maxMonth = boundMax ? monthKey(boundMax) : "";
-    const prevKey = stepMonthKey(display, -1);
-    const nextKey = stepMonthKey(display, 1);
-    const prevDisabled = Boolean(minMonth && prevKey !== null && prevKey < minMonth);
-    const nextDisabled = Boolean(maxMonth && nextKey !== null && nextKey > maxMonth);
+    // aria-disabled, not native disabled: a button that reaches its bound
+    // while focused keeps focus instead of dropping it on <body>.
+    const prevDisabled = !this._canStepMonth(-1);
+    const nextDisabled = !this._canStepMonth(1);
     const minYearAttr = ` min="${this.min ? Number(this.min.slice(0, 4)) : 1}"`;
     const maxYearAttr = ` max="${this.max ? Number(this.max.slice(0, 4)) : 9999}"`;
     const showWeeks = this.showWeekNumbers && this.firstDay === 1;
@@ -1169,8 +1159,8 @@ export class DateCalendarElement extends HTMLElement {
         <div class="dp-calendar-header">
           ${yearFirst ? yearControl : monthControl}
           ${yearFirst ? monthControl : yearControl}
-          <button type="button" class="dp-nav dp-prev ${navClass}" data-calendar-action="previous" aria-label="${escapeHtml(this.messages.previousMonth)}"${prevDisabled ? " disabled" : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg></button>
-          <button type="button" class="dp-nav dp-next ${navClass}" data-calendar-action="next" aria-label="${escapeHtml(this.messages.nextMonth)}"${nextDisabled ? " disabled" : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg></button>
+          <button type="button" class="dp-nav dp-prev ${navClass}" data-calendar-action="previous" aria-label="${escapeHtml(this.messages.previousMonth)}"${prevDisabled ? ' aria-disabled="true"' : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg></button>
+          <button type="button" class="dp-nav dp-next ${navClass}" data-calendar-action="next" aria-label="${escapeHtml(this.messages.nextMonth)}"${nextDisabled ? ' aria-disabled="true"' : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg></button>
         </div>
         <table id="${gridId}" class="dp-grid" role="grid" aria-labelledby="${headingId}">
           <thead><tr>${weekHeader}${dayHeaders}</tr></thead>

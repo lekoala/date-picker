@@ -114,7 +114,7 @@ The range is inclusive and covers the cells actually rendered for that month. Wi
 
 Navigation cancels superseded loads using `AbortController`. Results are normalized to a map keyed by date.
 
-A load reports three outcomes: `loaded`, `cancelled` and `failed`. A cancelled or failed load never authorizes a date: `ensureDate()` returns `false` and both cell activation and typed picker validation refuse the date until a later load confirms it. `dateloaderror` keeps observing the failure; the loader error is never swallowed silently on the validation path.
+A load reports three outcomes: `loaded`, `cancelled` and `failed`. A cancelled or failed load confirms nothing: the dates it covers stay **unknown**, `ensureDate()` returns `false`, cell activation ignores them, and a pending typed draft turns invalid until a later commit requests the load again (§11.1). `dateloaderror` keeps observing the failure; the loader error is never swallowed silently on the validation path.
 
 Supported response shapes:
 
@@ -126,7 +126,7 @@ Supported response shapes:
 
 No server URL, query parameter names or backend schema are hard-coded into the core. `createFetchSource()` is only a convenience adapter.
 
-A commit belongs to the field controller and connection that started it. Disconnect tears controllers down: pending validation is invalidated, and neither the controller nor the picker may apply a result produced before the rebuild. A reconnected picker re-derives its state from the live DOM instead of resuming pending work.
+A load writes availability data and nothing else: it never carries a date to select. Commits are synchronous and read that data as it is when they run (§11.1).
 
 ## 7. Picker composition
 
@@ -143,7 +143,7 @@ The visible input owns:
 
 A hidden input receives the original `name` and owns canonical form submission. This avoids Flatpickr's "pretty format means no editable input" tradeoff while preserving ordinary form submission.
 
-The picker creates a `<date-calendar selection="none">` in a native manual popover. On `dateactivate`, it commits the canonical value, formats the visible input and closes the popup.
+The picker creates a `<date-calendar selection="none">` in a native manual popover. Once a `dateactivate` has been dispatched and not cancelled, it commits the canonical value, formats the visible input, closes the popup, then notifies (§11.2).
 
 ## 8. Popup responsibilities
 
@@ -203,74 +203,151 @@ Expected homes:
 
 Do not add a plugin system to solve a one-off rendering need.
 
-## 11. Lifecycle and supported mutations
+## 11. Contract: commits, events, supported usage
 
-### 11.1 One session token
+This section is the contract audits are judged against. It is deliberately small. Anything not listed as supported carries no guarantee: a defect that needs it is answered by "do not do that" or "disconnect and reconnect", not by a new guard.
 
-Every lifetime owns one `AbortController`: a picker connection, a calendar connection, a `DateFieldController`. Listeners are attached with its `signal`, and teardown aborts it.
+### 11.1 Commits are synchronous
 
-Any write that follows a suspension (`await`, timer, microtask) is checked against **the session captured when the operation started**, never against the current one:
+Deciding a value and applying it never straddle an `await`. Every commit — typed (`blur`/`change`), calendar activation, `validate()`, form reset, programmatic `value`/`range` — reads the current state, decides and applies in one synchronous step.
 
-```js
-const session = this._session;
-const result = await field.commit();
-if (session.signal.aborted) return;
-```
+Loading source data is the only asynchronous work. A load writes availability into the calendar's cache and nothing else (§6). The availability of a date is therefore a synchronous answer:
 
-A reconnected component has a new, live session. Testing `this._session` after the await would let a stale continuation through — that is the exact failure `1977785` fixed locally. This rule replaces per-path guards; it is not one more guard.
+| Availability | Meaning | Calendar activation | Typed commit |
+|---|---|---|---|
+| enabled | no source, or its month is loaded, and the resolved state (§5) is enabled | proceeds | commits |
+| disabled | the resolved state is disabled (`min`/`max`, `dateState`, `isDateDisabled`, source) | `dateinvalid` | invalid (`outOfRangeDate` / `unavailableDate`) |
+| unknown | a source is set, no known constraint refuses the date, and its month is not loaded (loading, failed or cancelled) | ignored, nothing is emitted; a user pick requests the month's load | **pending** |
 
-Scheduling stays at the call site (`queueMicrotask` vs `setTimeout`) because Chromium focus behavior depends on it. Only the guard is shared.
+Known constraints decide first: a date outside `min`/`max`, or refused by `dateState`/`isDateDisabled`, is disabled at once, without waiting for a load (moving the display to its month still loads that month for display). Unknown is a property of a date, not of the component: while one month loads, the dates of months already loaded stay selectable.
 
-### 11.2 Three distinct questions, three mechanisms
+Who provided a value decides what an unknown date means:
 
-| Question | Mechanism | Scope |
+| Origin | Date unknown |
+|---|---|
+| initial HTML, `defaultValue` restored by reset, programmatic `value`/`range` | trusted: value and hidden ISO are kept |
+| typed commit | pending: nothing is committed |
+| calendar activation | refused: nothing is committed, no event |
+
+The application may provide a canonical value without waiting for remote availability; user interaction is held to the component's constraints. The component assumes the happy path: an application value is correct, and nothing but the user or the application changes what it submits.
+
+The typed draft has one status, `clean | editing | pending | invalid`:
+
+- `clean`: the text shows the canonical value;
+- `editing`: the user changed the text since the last commit;
+- `pending`: a commit parsed a date whose availability is unknown. The text is kept, no ISO is submitted and the field reports `messages.checkingDate`. The commit requests a load for that month;
+- `invalid`: a commit failed. The text is kept, no ISO is submitted, the field reports the failure and `aria-invalid`.
+
+When a load ends (`dateloadend` or `dateloaderror`), the picker revalidates the **current** state:
+
+- a `pending` field re-commits its *current* text through the ordinary commit. If the date is still unknown because the load failed, the field turns `invalid` with `unavailableDate`. A disabled field is barred from validation and skipped; re-enabling it re-reads the current state;
+- an `editing` field is left alone: a load never commits a draft the user has not committed;
+- a committed value is rechecked against the new availability. A value the source now refuses keeps its text and hidden ISO, since a load never changes a value, but it reports `unavailableDate` and `aria-invalid`, so native validation blocks the submission until the value changes.
+
+Revalidation reads availability; it never requests a load. Only a user action requests one (a typed commit, a pick on an unknown day) or `validate()`, so a failing source cannot cause a retry loop, and a click after a failed load is how the user retries. A pick that requested a load is never replayed when the load ends.
+
+A draft stops being pending as soon as it is edited, replaced by a programmatic `value`/`range`, restored by a form reset, or torn down. Nothing remembers it: the load that ends later only finds the current state.
+
+Known limitation: a pending draft whose load no longer runs stays pending, because revalidation never requests a load. This happens when the load is cancelled by navigating to another month, when it fails or ends while the field is disabled (re-enabling a `<fieldset>` is not observed), or for a date the calendar cannot display (`9999-12-31` in a Monday-first grid). The field keeps reporting `checkingDate` until its next commit (blur, `change`) or `validate()`, which requests the month again.
+
+`validate()` is the one public operation that waits, and it waits without deciding. It commits every field the user edited synchronously (an untouched application value is not re-committed, so it keeps its hidden ISO), requests the loads of every date still unknown one month at a time (the calendar runs one load at a time; a range may need two), awaits them, then re-runs the same synchronous revalidation as a load end and resolves with native validity. Nothing decided before the wait is applied after it; if the picker was disconnected meanwhile, it only reads native validity.
+
+`activateDate()` is synchronous; its boolean result may still be awaited. `ensureDate()` stays the public way to load a month before activating one of its dates.
+
+What this rule removes, on purpose: commit generations, activation intents, and session checks after an `await` on the commit path. A late load can make the current state more accurate; it cannot resurrect an older intention.
+
+Two asynchronous mechanisms remain, both narrow:
+
+- source loads take an `AbortSignal`; a superseded load writes nothing and repaints nothing;
+- deferred focus moves (`setTimeout`/`queueMicrotask`, required by Chromium focus behavior) are guarded by the connection's signal (`guard()` in `session.js`). Scheduling stays at the call site.
+
+### 11.2 Events: requests and notifications
+
+| Kind | Events | A listener may |
 |---|---|---|
-| Is the session I started in still alive? | captured `AbortSignal` | per connection / controller |
-| Is my operation still the newest intent? | monotonic generation (`commitId`, activation id) | per field / per activation |
-| Is the action still allowed now? | native state + interaction state (`isEditable()`, `:disabled`, `_open`, active bound) | read at apply time |
+| request — cancelable, before the commit | `dateactivate` | read the detail and call `preventDefault()` |
+| notification — after the commit | `datechange`, `valuechange`, `rangechange`, synthetic `input`/`change`, `open`, `close` | read state and write new state |
 
-Do not merge them. The signal says nothing about a newer intent, and neither says whether a `<fieldset>` was disabled or the popup closed.
+The host learns about an accepted activation after `dateactivate` has finished dispatching, so a `preventDefault()` from any listener, including one on an ancestor, is respected without deferring the commit.
 
-### 11.3 Supported mutations
+Writing `value`/`range` from a request listener is unsupported, and the component does not try to detect it: refuse a date with `preventDefault()`, or assign the value you want from a notification. One check remains after the dispatch, because it is cheap and a listener may legitimately close a dialog: if the calendar was disconnected, the activation stops there.
+
+A notification is dispatched once the state, the DOM, the hidden fields and the popup are final for that operation. The operation ends there: nothing from it is painted or applied afterwards, so a write made by a notification listener is the last word.
+
+The browser's own events from typing (`input`, `change`, `blur`) are not component events: the component reacts to them and does not order them.
+
+### 11.3 Supported usage
+
+Light DOM is a styling and interoperability choice, not a public mutation API. The DOM inside a picker falls into three categories:
+
+| Category | What | Contract |
+|---|---|---|
+| public API | documented properties, attributes, methods and events of `<date-picker>`/`<date-calendar>` | read and written as documented, live |
+| author DOM | the date and time inputs, their labels, the initial HTML configuration | read at connect; afterwards only the native mutations listed below |
+| internal DOM | hidden fields, triggers, popup, format hint, calendar header and cells, generated attributes | styled through documented CSS hooks, never modified by the application |
+
+The component exclusively owns its internal DOM and keeps references to it for the whole session: it does not observe, check, repair or reconcile it. A property assigned before the element is defined is public API too (`upgradeProperties()`); a write into a child element is not.
+
+Author DOM, live:
 
 | Element | Policy |
 |---|---|
-| single/range mode | read at connect; changing it requires reconnecting |
-| identity of `[data-range-start]` / `[data-range-end]` inputs | fixed at connect |
-| presence and role of `[data-time-start]` / `[data-time-end]` | fixed at connect |
-| initial values (`input.value`, `defaultValue`) | read at connect |
-| public API (`value`, `range`, `min`, `max`, `locale`, `source`, `dateState`, `renderDay`, `isDateDisabled`, `messages`, `controlClasses`, `monthFormat`, `openOnFocus`, `coordinateSpace`, `placement`) | live; each setter documents whether it invalidates pending work |
-| `name`, `form`, `disabled`, `readonly`, disabled fieldset, form reset, `defaultValue` | followed: this is the browser contract, not an arbitrary mutation |
-| visible input text | draft, read at commit (blur/change/validate) |
-| replacing child inputs | unsupported without reconnecting |
+| `disabled` / `readonly` on a date input, disabled ancestor `<fieldset>` | followed; editability is read at each commit with `matches(":disabled")` |
+| `required` and other native constraints | native |
+| form reset, `defaultValue` | followed; a reset restores the whole picker (both bounds in range mode) |
+| visible input text | the user's draft, read at the next commit |
 
-Undocumented structural mutations carry no guarantee:
+Author DOM, read once at connect; changing it requires disconnecting and reconnecting:
 
-> Undocumented structural mutations provide no resynchronization guarantee and no guarantee that interaction state is preserved. The component supports only the structure captured at connect time and the mutations listed above. To change the structure, disconnect and reconnect the component.
+- single/range mode, the identity of the date inputs and of the time companions;
+- the date input's `name` and `form` attributes, copied to the hidden field;
+- authored `aria-describedby`, `placeholder`, `inputmode` and `maxlength`.
 
-A security or native-data-integrity defect is still acceptable **inside a supported usage**, with a reproducible scenario. It is not required to be robust against arbitrary combinations of DOM mutations.
+Not supported — no guarantee, no guard:
 
-The initial `name` is captured for restoration; the current `name` stays dynamic. The submission name's authority while enhanced is the hidden field: the visible input normally has no `name`, so only a *present* `name` attribute on it (including `name=""`) is an explicit application write — a non-empty value renames the submission field, an empty value clears the submission name while keeping the canonical value. Teardown restores the hidden field's current name (or its deliberate absence), never falling back to the originally authored name when a hidden field exists.
+- writing `input.value` on an enhanced date input: the text belongs to the user, a value is assigned through `value`/`range`;
+- renaming the date input, clearing its name or changing its `form` while enhanced;
+- range bounds that belong to two different forms (detected at connect: the picker warns and leaves the inputs native);
+- writing `value`/`range` from a `dateactivate` listener;
+- setting custom validity on an enhanced date input: the component owns it while enhanced;
+- replacing, removing or reordering the child inputs;
+- any write into the internal DOM;
+- sequences that only exist through a disconnect in the middle of an operation: disconnect is teardown.
 
-### 11.4 Reconnect is a new session
+Inside supported usage, a wrong submitted value, a stale commit event, a broken native form behavior or an accessibility loss remains a defect.
 
-Moving an element in the DOM disconnects and reconnects it. That rebuilds the controllers and calendar and abandons in-flight interaction without emitting an event. Native values and public configuration survive; popup, focus and active-bound state do not. This is the contract, not an edge case to patch.
+### 11.4 Teardown and reconnect
+
+Disconnect is teardown. It guarantees a working native field, not a restoration of the historical DOM:
+
+- generated nodes are removed: triggers, popup, format hint, hidden field;
+- listeners, observers, deferred focus and source loads are released;
+- the date input gets back its connect-time `name`;
+- what the component added at connect is removed (`role`, the `aria-*` it set, a generated `placeholder`, `inputmode` or `maxlength`), and the authored `aria-describedby` is restored;
+- custom validity and `aria-invalid` are cleared, so a component error never blocks the native form.
+
+While enhanced, the picker owns custom validity and `aria-invalid` on its date inputs: each commit and revalidation overwrites them. Application rules about which dates are acceptable belong in `isDateDisabled`, `dateState` or the source, which report through `unavailableDate`. Ownership starts at connect: an `aria-invalid` present in the HTML is replaced by the picker's own state.
+
+Changes made to those attributes while enhanced or detached are not tracked.
+
+Reconnect builds a new session from the live DOM. Native values and public configuration survive; popup, focus, pending drafts and the active bound do not. No event is emitted.
 
 ### 11.5 State authorities
 
 Name the authority before touching sync code; everything else is a projection recomputed from it.
 
-| Mode | Authority | Projections |
+| State | Authority | Projections |
 |---|---|---|
-| single | `DatePickerElement._value` | field canonical, hidden ISO, formatted text, `calendar.value`, `value` attribute |
-| range | `DateRangeController.start/end` | each field canonical, hidden ISO, texts, `calendar.highlightedRange` (only when displayable) |
-| calendar | `CalendarModel` | DOM, `_renderedStates` (paint cache) |
-| draft | input text | re-read at commit; `_dirty` says whether it differs from the authority |
+| single value | `DatePickerElement._value` | field canonical, hidden ISO, formatted text, `calendar.value`, `value` attribute |
+| range value | `DateRangeController.start/end` | each field canonical, hidden ISO, texts, `calendar.highlightedRange` (only when displayable) |
+| calendar view | `CalendarModel` | DOM |
+| availability | the calendar's source cache, written only by loads | resolved date state, validity |
+| draft | input text | re-read at commit; one status `clean \| editing \| pending \| invalid` (§11.1) |
 | native default | `input.defaultValue` | restored by reset; `_generatedDefault` separates a generated default from an application one |
 
 Priority rules:
 
-- assigning `value`/`range` invalidates pending activations and commits;
-- a form reset wins and resynchronizes everything;
-- a direct native write to the input is read at commit, not watched;
-- a commit result is applied only if the captured session is alive **and** its `commitId` is current.
+- every commit reads the current state and applies synchronously: there is no older commit left to supersede;
+- assigning `value`/`range` replaces the draft: status `clean`;
+- a form reset restores from `defaultValue`: status `clean`;
+- a load updates availability, then the current state is revalidated; a load never selects.
