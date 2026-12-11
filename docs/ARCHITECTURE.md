@@ -229,7 +229,7 @@ Who provided a value decides what an unknown date means:
 | typed commit | pending: nothing is committed |
 | calendar activation | refused: nothing is committed, no event |
 
-The application may provide a canonical value without waiting for remote availability; user interaction is held to the component's constraints.
+The application may provide a canonical value without waiting for remote availability; user interaction is held to the component's constraints. The component assumes the happy path: an application value is correct, and nothing but the user or the application changes what it submits.
 
 The typed draft has one status, `clean | editing | pending | invalid`:
 
@@ -248,7 +248,7 @@ Revalidation reads availability; it never requests a load. Only a typed commit o
 
 A draft stops being pending as soon as it is edited, replaced by a programmatic `value`/`range`, restored by a form reset, or torn down. Nothing remembers it: the load that ends later only finds the current state.
 
-`validate()` is the one public operation that waits, and it waits without deciding. It commits every field synchronously, requests the loads of every date still unknown (two months for a range whose bounds are in different months), awaits them, then re-runs the same synchronous revalidation as a load end and resolves with native validity. Nothing decided before the wait is applied after it; if the picker was disconnected meanwhile, it only reads native validity.
+`validate()` is the one public operation that waits, and it waits without deciding. It commits every field the user edited synchronously (an untouched application value is not re-committed, so it keeps its hidden ISO), requests the loads of every date still unknown one month at a time (the calendar runs one load at a time; a range may need two), awaits them, then re-runs the same synchronous revalidation as a load end and resolves with native validity. Nothing decided before the wait is applied after it; if the picker was disconnected meanwhile, it only reads native validity.
 
 `activateDate()` is synchronous; its boolean result may still be awaited. `ensureDate()` stays the public way to load a month before activating one of its dates.
 

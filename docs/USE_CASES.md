@@ -10,7 +10,7 @@ Acceptance:
 
 - input remains editable;
 - label still targets the real input;
-- required/custom validity still works;
+- native constraints (`required`) still work; the picker owns the input's custom validity (unreadable date, `min`/`max`, availability), and application date rules go through `isDateDisabled`, `dateState` or the source;
 - display formatting does not leak into submitted data;
 - typing digits only is enough: separators are inserted from the locale (`29102026` → `29/10/2026`);
 - an explicitly typed date (`2/9/2026`) is normalized by the existing parser once complete, and a partial explicit draft is kept as typed rather than redistributed;
