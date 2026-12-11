@@ -28,22 +28,34 @@ export function setInputValidity(input, message = "", options = {}) {
 }
 
 /**
- * Owns a single editable form field inside a picker: the visible input, its
- * hidden canonical ISO field, the Intl adapter and the synchronous text
- * commit (parsing, availability, draft status).
+ * Owns the whole enhancement of one date field inside a picker: the visible
+ * input, its hidden canonical ISO field, its calendar trigger, the attributes
+ * the enhancement generates (combobox ARIA, placeholder, inputmode,
+ * maxlength), the Intl adapter, the synchronous text commit (parsing,
+ * availability, draft status) and the teardown back to a native field.
  *
- * It deliberately knows nothing about calendars, popups or ranges. Availability
- * is injected as a synchronous `availability(date)` callback and the committed
+ * It knows nothing about calendars or ranges: the popup is only an id to
+ * control, the bound it drives (`endpoint`) only a label. Availability is
+ * injected as a synchronous `availability(date)` callback and the committed
  * canonical value is applied by the coordinator, so all canonical reflection
  * and events stay at the picker level.
  */
 export class DateFieldController {
   /**
    * @param {HTMLInputElement} input
-   * @param {{messages?: Record<string, string>, locale?: string}} [options]
+   * @param {{messages?: Record<string, string>, locale?: string, endpoint?: "" | "start" | "end"}} [options]
    */
   constructor(input, options = {}) {
     this.input = input;
+    /** Range bound this field drives, `""` for a single picker. @type {"" | "start" | "end"} */
+    this.endpoint = options.endpoint || "";
+    /** Calendar trigger overlaid inside the field, once attached. @type {HTMLButtonElement | null} */
+    this.button = null;
+    /** Connect-time `aria-describedby`, restored by teardown (null: not attached). @type {string | null} */
+    this._describedBy = null;
+    /** Whether this controller wrote the current `placeholder` / `inputmode`. */
+    this._generatedPlaceholder = false;
+    this._generatedInputMode = false;
     this.messages = options.messages || {};
     this.adapter = createDateAdapter(options.locale || "");
     /** Locale entry mask, or null when the format has no maskable pattern. */
@@ -81,8 +93,14 @@ export class DateFieldController {
     this._generatedDefault = null;
   }
 
-  /** @param {string} locale */
+  /**
+   * Switch the locale and project it onto the input: generated placeholder,
+   * numeric keyboard hint, length bound and the canonical value's text.
+   * Authored `placeholder`, `inputmode` and `maxlength` always win.
+   * @param {string} locale
+   */
   setLocale(locale) {
+    const input = this.input;
     const generated = this._generatedDefault;
     const previous = generated ? this.adapter.format(generated) : null;
     this.adapter = createDateAdapter(locale || "");
@@ -90,19 +108,66 @@ export class DateFieldController {
     // A generated default is localized text: reformat it so a later form reset
     // never parses the old locale's text with the new adapter. An app-changed
     // default no longer matches and stays untouched.
-    if (generated && this.input.defaultValue === previous) {
-      this.input.defaultValue = this.adapter.format(generated);
+    if (generated && input.defaultValue === previous) {
+      input.defaultValue = this.adapter.format(generated);
     }
+    // The numeric hint is a keyboard aid for masked formats, not a restriction.
+    if (this.mask && !input.hasAttribute("inputmode")) {
+      input.setAttribute("inputmode", "numeric");
+      this._generatedInputMode = true;
+    }
+    this._applyMaxLength(this.adapter.entryLength);
+    if (!input.hasAttribute("placeholder") || this._generatedPlaceholder) {
+      input.placeholder = this.adapter.placeholder;
+      this._generatedPlaceholder = true;
+    }
+    if (this.canonical) input.value = this.adapter.format(this.canonical);
+  }
+
+  /**
+   * Make the field a combobox controlling the popup `panelId`, described by
+   * the format hint `hintId`, and insert its trigger: a real button overlaid
+   * inside the field's own box (see the CSS), right after the input so DOM
+   * order follows tab order (`date -> its trigger -> next control`).
+   * @param {string} panelId @param {string} hintId
+   */
+  attachPopup(panelId, hintId) {
+    const input = this.input;
+    this._describedBy = input.getAttribute("aria-describedby") || "";
+    input.setAttribute("aria-describedby", [this._describedBy, hintId].filter(Boolean).join(" "));
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-haspopup", "dialog");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", panelId);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "dp-picker-button";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", panelId);
+    if (this.endpoint) button.dataset.endpoint = this.endpoint;
+    button.innerHTML =
+      '<span aria-hidden="true"><svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="1.75" y="3" width="12.5" height="11" rx="1.75"/><path d="M1.75 6.75h12.5"/><path d="M5.25 1.75v2.5M10.75 1.75v2.5"/></svg></span>';
+    input.insertAdjacentElement("afterend", button);
+    this.button = button;
+    this.syncInputState();
+  }
+
+  /** @param {boolean} expanded */
+  setExpanded(expanded) {
+    const value = expanded ? "true" : "false";
+    this.input.setAttribute("aria-expanded", value);
+    this.button?.setAttribute("aria-expanded", value);
+  }
+
+  /** @param {string} label */
+  setTriggerLabel(label) {
+    this.button?.setAttribute("aria-label", label);
   }
 
   /** @param {boolean} value */
   setFormatOnType(value) {
     this.formatOnType = value !== false;
-  }
-
-  /** Character bound of one complete locale value, masked or not. */
-  get entryLength() {
-    return this.adapter.entryLength;
   }
 
   /**
@@ -112,7 +177,7 @@ export class DateFieldController {
    * `maxlength` is never overridden.
    * @param {number} length
    */
-  applyMaxLength(length) {
+  _applyMaxLength(length) {
     if (this._generatedMaxLength === null && this.input.hasAttribute("maxlength")) return;
     this._generatedMaxLength = length;
     this.input.maxLength = length;
@@ -174,9 +239,13 @@ export class DateFieldController {
     this.syncInputState();
   }
 
-  /** Follow the input's own `disabled` on the hidden field. */
+  /** Follow the input's own state on the hidden field and the trigger. Own
+   * state only: a disabled ancestor fieldset already disables both natively,
+   * and copying it would stick once the fieldset is re-enabled. */
   syncInputState() {
-    if (this.hidden) this.hidden.disabled = this.input.disabled;
+    const input = this.input;
+    if (this.hidden) this.hidden.disabled = input.disabled;
+    if (this.button) this.button.disabled = input.disabled || input.readOnly;
   }
 
   /** Draft status (§11.1); only this controller's own transitions write it. */
@@ -390,19 +459,27 @@ export class DateFieldController {
   }
 
   /** Teardown to a working native field (§11.4): the input gets back its
-   * connect-time `name`, loses the validity and `aria-invalid` the component
-   * owned while enhanced, and the hidden field is removed. A disconnect is a
-   * teardown, not a pause: a reconnected picker rebuilds from the live DOM. */
+   * connect-time `name` and `aria-describedby`, loses the validity,
+   * `aria-invalid` and every attribute the enhancement generated, and the
+   * hidden field and trigger are removed. A disconnect is a teardown, not a
+   * pause: a reconnected picker rebuilds a new controller from the live DOM. */
   teardown() {
+    const input = this.input;
     this._status = "clean";
     this._attributeObserver?.disconnect();
     this._attributeObserver = null;
     this.setValidity("");
-    if (this._generatedMaxLength !== null) this.input.removeAttribute("maxlength");
-    this._generatedMaxLength = null;
-    if (this._originalName !== null) this.input.setAttribute("name", this._originalName);
-    this._originalName = null;
+    if (this._generatedMaxLength !== null) input.removeAttribute("maxlength");
+    if (this._generatedPlaceholder) input.removeAttribute("placeholder");
+    if (this._generatedInputMode) input.removeAttribute("inputmode");
+    if (this._originalName !== null) input.setAttribute("name", this._originalName);
+    if (this._describedBy !== null) {
+      if (this._describedBy) input.setAttribute("aria-describedby", this._describedBy);
+      else input.removeAttribute("aria-describedby");
+      for (const name of ["role", "aria-haspopup", "aria-expanded", "aria-controls"])
+        input.removeAttribute(name);
+    }
     this.hidden?.remove();
-    this.hidden = null;
+    this.button?.remove();
   }
 }

@@ -101,6 +101,21 @@ test("the start trigger fills start, then the flow moves to end", async ({ page 
   await expect(page.locator("#stay-start")).toHaveValue("10/09/2026");
 });
 
+test("a programmatic reopening resumes the range on its active bound", async ({ page }) => {
+  await page.click("#stay-picker .dp-picker-button[data-endpoint=start]");
+  await page.click('#stay-picker .dp-day[data-date="2026-09-10"]');
+  // Closed between the two picks, then reopened without an endpoint: the
+  // workflow continues on end, where the first pick moved it.
+  await page.evaluate(() => {
+    const picker = document.getElementById("stay-picker");
+    picker.hide();
+    picker.show();
+  });
+  await page.click('#stay-picker .dp-day[data-date="2026-09-15"]');
+  await expect(page.locator("#stay-start")).toHaveValue("10/09/2026");
+  await expect(page.locator("#stay-end")).toHaveValue("15/09/2026");
+});
+
 test("the end trigger targets the end bound", async ({ page }) => {
   await page.click("#stay-picker .dp-picker-button[data-endpoint=end]");
   await expect(page.locator("#stay-picker .dp-picker-panel")).toBeVisible();

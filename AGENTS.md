@@ -51,7 +51,7 @@ Keep pure logic out of custom element classes:
 - `day-view.js` — pure day-cell projection (`dayView`: attributes and accessible name);
 - `source.js` — source normalization/fetch adapter;
 - `date-range.js` — cross-picker relationship + range state machine;
-- `date-field.js` — single editable field ownership (input, hidden ISO, text commit);
+- `date-field.js` — one date field's whole enhancement (input, hidden ISO, trigger, generated attributes, text commit, teardown);
 - `date-calendar.js` — DOM/grid interaction;
 - `date-picker.js` — input/popup composition.
 
