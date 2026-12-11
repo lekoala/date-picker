@@ -185,6 +185,8 @@ bun run build
 No need to lint before formatting - you can always apply formatting, this saves one call.
 Source remains JavaScript with JSDoc + TypeScript `checkJs`, matching `@lekoala/combobox`.
 
+Class internals are `#private`. The `_` prefix is kept only for the calendar/picker composition hooks (`_availability`, `_syncHostValue`, `_activationHost`), which `scripts/trim-types.js` strips from the published types. A private method cannot be rebound: register it as a listener on the element itself, or wrap it in an arrow function.
+
 ## Distribution
 
 Record every user-facing change in the `Unreleased` section of `CHANGELOG.md` in the same change.

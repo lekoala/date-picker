@@ -33,6 +33,7 @@ export type DateDisabledPredicate = (date: string) => boolean;
 /** @typedef {(date:string, state:DateState) => Node | string | null | undefined} DayRenderer */
 /** @typedef {(date:string) => boolean} DateDisabledPredicate */
 export declare class DateCalendarElement extends HTMLElement {
+    #private;
     static observedAttributes: string[];
     /** @public @param {Partial<import("./control-classes.js").ControlClasses>} classes */
     static setDefaultControlClasses(classes: Partial<import("./control-classes.js").ControlClasses>): void;

@@ -3,6 +3,13 @@ import { rangePosition } from "./date-range.js";
 import { formatLongDate } from "./intl.js";
 
 /**
+ * Generated skeleton of a calendar, owned by `<date-calendar>` (§11.3).
+ * @typedef {{heading: HTMLHeadingElement, header: HTMLElement, monthLabel: HTMLLabelElement,
+ *   month: HTMLSelectElement, yearLabel: HTMLLabelElement, year: HTMLInputElement,
+ *   prev: HTMLButtonElement, next: HTMLButtonElement, head: HTMLElement, body: HTMLElement}} CalendarDom
+ */
+
+/**
  * @typedef {object} DayContext
  * @property {string} display month being shown (YYYY-MM)
  * @property {string} value selected date, or ""

@@ -47,6 +47,33 @@ export function setInputValidity(input, message = "", options = {}) {
  * and events stay at the picker level.
  */
 export class DateFieldController {
+  /** Connect-time `aria-describedby`, restored by teardown (null: not attached). @type {string | null} */
+  #describedBy = null;
+  /** Whether this controller wrote the current `placeholder` / `inputmode`. */
+  #generatedPlaceholder = false;
+  #generatedInputMode = false;
+  /** Last text produced by the entry formatter, used to recognize a deleted separator. */
+  #entryText = "";
+  /** `maxlength` this controller generated, or null when the author owns it. @type {number | null} */
+  #generatedMaxLength = null;
+  /**
+   * Draft status (ARCHITECTURE §11.1): `clean` shows the canonical value,
+   * `editing` was changed since the last commit, `pending` parsed a date
+   * whose availability is unknown, `invalid` failed its last commit.
+   * @type {"clean" | "editing" | "pending" | "invalid"}
+   */
+  #status = "clean";
+  /** Connect-time `name` attribute, restored by teardown (null: none). @type {string | null} */
+  #originalName = null;
+  /** @type {MutationObserver | null} */
+  #attributeObserver = null;
+  /** This field's own error (draft, pending, availability), or "". @type {ValidityCode | ""} */
+  #error = "";
+  /** Whether the own error is announced through `aria-invalid`. */
+  #announce = false;
+  /** Canonical value behind a `defaultValue` the enhancement generated, or null. @type {string | null} */
+  #generatedDefault = null;
+
   /**
    * @param {HTMLInputElement} input
    * @param {{messages?: Record<string, string>, locale?: string, endpoint?: "" | "start" | "end"}} [options]
@@ -57,36 +84,16 @@ export class DateFieldController {
     this.endpoint = options.endpoint || "";
     /** Calendar trigger overlaid inside the field, once attached. @type {HTMLButtonElement | null} */
     this.button = null;
-    /** Connect-time `aria-describedby`, restored by teardown (null: not attached). @type {string | null} */
-    this._describedBy = null;
-    /** Whether this controller wrote the current `placeholder` / `inputmode`. */
-    this._generatedPlaceholder = false;
-    this._generatedInputMode = false;
     this.messages = options.messages || {};
     this.adapter = createDateAdapter(options.locale || "");
     /** Locale entry mask, or null when the format has no maskable pattern. */
     this.mask = this.adapter.mask;
     /** Whether typed digits are re-rendered with locale separators. */
     this.formatOnType = true;
-    /** Last text produced by the entry formatter, used to recognize a deleted separator. */
-    this._entryText = "";
-    /** `maxlength` this controller generated, or null when the author owns it. @type {number | null} */
-    this._generatedMaxLength = null;
     /** @type {HTMLInputElement | null} */
     this.hidden = null;
     /** Current canonical value (YYYY-MM-DD or ""). */
     this.canonical = "";
-    /**
-     * Draft status (ARCHITECTURE §11.1): `clean` shows the canonical value,
-     * `editing` was changed since the last commit, `pending` parsed a date
-     * whose availability is unknown, `invalid` failed its last commit.
-     * @type {"clean" | "editing" | "pending" | "invalid"}
-     */
-    this._status = "clean";
-    /** Connect-time `name` attribute, restored by teardown (null: none). @type {string | null} */
-    this._originalName = null;
-    /** @type {MutationObserver | null} */
-    this._attributeObserver = null;
     /** @type {(() => void) | null} */
     this.onAttributesChanged = null;
     /**
@@ -98,12 +105,6 @@ export class DateFieldController {
     /** Cross-field error the coordinator assigns to this field (range order),
      * or "". Only a clean field shows it. @type {(() => ValidityCode | "") | null} */
     this.orderError = null;
-    /** This field's own error (draft, pending, availability), or "". @type {ValidityCode | ""} */
-    this._error = "";
-    /** Whether the own error is announced through `aria-invalid`. */
-    this._announce = false;
-    /** Canonical value behind a `defaultValue` the enhancement generated, or null. @type {string | null} */
-    this._generatedDefault = null;
   }
 
   /**
@@ -114,7 +115,7 @@ export class DateFieldController {
    */
   setLocale(locale) {
     const input = this.input;
-    const generated = this._generatedDefault;
+    const generated = this.#generatedDefault;
     const previous = generated ? this.adapter.format(generated) : null;
     this.adapter = createDateAdapter(locale || "");
     this.mask = this.adapter.mask;
@@ -128,15 +129,15 @@ export class DateFieldController {
     // a generated one goes with the mask.
     if (this.mask && !input.hasAttribute("inputmode")) {
       input.setAttribute("inputmode", "numeric");
-      this._generatedInputMode = true;
-    } else if (!this.mask && this._generatedInputMode) {
+      this.#generatedInputMode = true;
+    } else if (!this.mask && this.#generatedInputMode) {
       input.removeAttribute("inputmode");
-      this._generatedInputMode = false;
+      this.#generatedInputMode = false;
     }
-    this._applyMaxLength(this.adapter.entryLength);
-    if (!input.hasAttribute("placeholder") || this._generatedPlaceholder) {
+    this.#applyMaxLength(this.adapter.entryLength);
+    if (!input.hasAttribute("placeholder") || this.#generatedPlaceholder) {
       input.placeholder = this.adapter.placeholder;
-      this._generatedPlaceholder = true;
+      this.#generatedPlaceholder = true;
     }
     if (this.canonical) input.value = this.adapter.format(this.canonical);
   }
@@ -150,8 +151,8 @@ export class DateFieldController {
    */
   attachPopup(panelId, hintId) {
     const input = this.input;
-    this._describedBy = input.getAttribute("aria-describedby") || "";
-    input.setAttribute("aria-describedby", [this._describedBy, hintId].filter(Boolean).join(" "));
+    this.#describedBy = input.getAttribute("aria-describedby") || "";
+    input.setAttribute("aria-describedby", [this.#describedBy, hintId].filter(Boolean).join(" "));
     input.setAttribute("role", "combobox");
     input.setAttribute("aria-haspopup", "dialog");
     input.setAttribute("aria-expanded", "false");
@@ -194,9 +195,9 @@ export class DateFieldController {
    * `maxlength` is never overridden.
    * @param {number} length
    */
-  _applyMaxLength(length) {
-    if (this._generatedMaxLength === null && this.input.hasAttribute("maxlength")) return;
-    this._generatedMaxLength = length;
+  #applyMaxLength(length) {
+    if (this.#generatedMaxLength === null && this.input.hasAttribute("maxlength")) return;
+    this.#generatedMaxLength = length;
     this.input.maxLength = length;
   }
 
@@ -209,7 +210,7 @@ export class DateFieldController {
     const input = this.input;
     if (input.getAttribute("value") != null || input.defaultValue !== "") return;
     input.defaultValue = input.value;
-    this._generatedDefault = this.canonical && input.value ? this.canonical : null;
+    this.#generatedDefault = this.canonical && input.value ? this.canonical : null;
   }
 
   /** @param {Record<string, string>} messages */
@@ -240,7 +241,7 @@ export class DateFieldController {
   setupFormValue() {
     const input = this.input;
     const name = input.getAttribute("name");
-    this._originalName = name;
+    this.#originalName = name;
     if (name) {
       const hidden = document.createElement("input");
       hidden.type = "hidden";
@@ -252,8 +253,8 @@ export class DateFieldController {
       this.hidden = hidden;
     }
     if (name !== null) input.removeAttribute("name");
-    this._attributeObserver = new MutationObserver(() => this.onAttributesChanged?.());
-    this._attributeObserver.observe(input, { attributes: true, attributeFilter: ["disabled", "readonly"] });
+    this.#attributeObserver = new MutationObserver(() => this.onAttributesChanged?.());
+    this.#attributeObserver.observe(input, { attributes: true, attributeFilter: ["disabled", "readonly"] });
     this.syncInputState();
   }
 
@@ -268,14 +269,14 @@ export class DateFieldController {
 
   /** Draft status (§11.1); only this controller's own transitions write it. */
   get status() {
-    return this._status;
+    return this.#status;
   }
 
   /** Whether the visible text needs a commit. The text belongs to the user
    * (§11.3): a direct write to `input.value` is unsupported, so the status
    * alone tells. */
   get isDirty() {
-    return this._status !== "clean";
+    return this.#status !== "clean";
   }
 
   /**
@@ -285,10 +286,10 @@ export class DateFieldController {
    */
   setDraft(text) {
     this.input.value = text;
-    this._entryText = text;
-    this._status = "editing";
+    this.#entryText = text;
+    this.#status = "editing";
     if (this.hidden) this.hidden.value = "";
-    this._setError("invalidDate");
+    this.#setError("invalidDate");
   }
 
   /** The date the current text parses to, or "". */
@@ -308,16 +309,16 @@ export class DateFieldController {
    * date.
    * @param {InputEvent} [event]
    */
-  _formatEntry(event) {
+  #formatEntry(event) {
     if (!this.formatOnType || event?.isComposing) return;
     const input = this.input;
     const text = input.value;
     if (!text.trim()) {
-      this._entryText = text;
+      this.#entryText = text;
       return;
     }
     const caret = input.selectionStart ?? text.length;
-    const previous = this._entryText;
+    const previous = this.#entryText;
     const inputType = event?.inputType || "";
     // The caret sitting at the end does not mean an append: replacing the last
     // group ends there too (`29` -> `1` in `2026-10-29`). Only a draft that
@@ -328,7 +329,7 @@ export class DateFieldController {
     const parsed = this.adapter.parse(text);
     if (parsed && atEnd && appended) {
       const formatted = this.adapter.format(parsed);
-      this._writeEntry(formatted, formatted.length);
+      this.#writeEntry(formatted, formatted.length);
       return;
     }
     const mask = this.mask;
@@ -350,23 +351,23 @@ export class DateFieldController {
       const drop = event?.inputType === "deleteContentForward" ? before : before - 1;
       if (drop >= 0 && drop < digits.length) {
         const next = digits.slice(0, drop) + digits.slice(drop + 1);
-        this._writeEntry(mask.render(next), mask.caretIndex(next, drop));
+        this.#writeEntry(mask.render(next), mask.caretIndex(next, drop));
       }
       return;
     }
     // Any other draft (letters, explicit separators, an edit inside the value)
     // stays exactly as typed; the parser reads it at commit.
     if (!atEnd || !mask.accepts(text)) {
-      this._entryText = text;
+      this.#entryText = text;
       return;
     }
-    this._writeEntry(mask.render(digits), mask.caretIndex(digits, mask.countDigits(text, caret)));
+    this.#writeEntry(mask.render(digits), mask.caretIndex(digits, mask.countDigits(text, caret)));
   }
 
   /** @param {string} text @param {number} [caret] */
-  _writeEntry(text, caret = text.length) {
+  #writeEntry(text, caret = text.length) {
     const input = this.input;
-    this._entryText = text;
+    this.#entryText = text;
     if (input.value === text) return;
     input.value = text;
     if (document.activeElement !== input) return;
@@ -384,13 +385,13 @@ export class DateFieldController {
    * @param {InputEvent} [event] */
   handleInput(event) {
     const input = this.input;
-    this._formatEntry(event);
+    this.#formatEntry(event);
     const text = input.value.trim();
     const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
-    this._status = text === canonical ? "clean" : "editing";
+    this.#status = text === canonical ? "clean" : "editing";
     if (this.hidden) this.hidden.value = text === canonical ? this.canonical : "";
     // Mid-correction typing keeps the submission gate but is not announced.
-    this._setError(text && text !== canonical ? "invalidDate" : "");
+    this.#setError(text && text !== canonical ? "invalidDate" : "");
   }
 
   /**
@@ -399,15 +400,15 @@ export class DateFieldController {
    * value only reports its validity.
    */
   recheck() {
-    if (this._status !== "clean" || this.input.matches(":disabled")) return;
+    if (this.#status !== "clean" || this.input.matches(":disabled")) return;
     const answer = this.canonical ? this.availability?.(this.canonical) : null;
-    this._setError(answer?.status === "disabled" ? answer.code || "unavailableDate" : "", true);
+    this.#setError(answer?.status === "disabled" ? answer.code || "unavailableDate" : "", true);
   }
 
   /** @param {ValidityCode | ""} code @param {boolean} [announce] */
-  _setError(code, announce = false) {
-    this._error = code;
-    this._announce = announce;
+  #setError(code, announce = false) {
+    this.#error = code;
+    this.#announce = announce;
     this.project();
   }
 
@@ -417,9 +418,9 @@ export class DateFieldController {
    * error, which only a clean field shows (a draft is judged on its own).
    */
   project() {
-    const order = this._status === "clean" ? (this.orderError?.() ?? "") : "";
-    const code = this._error || order;
-    const announce = this._error ? this._announce : Boolean(order);
+    const order = this.#status === "clean" ? (this.orderError?.() ?? "") : "";
+    const code = this.#error || order;
+    const announce = this.#error ? this.#announce : Boolean(order);
     setInputValidity(this.input, code ? this.messages[code] : "", { announce });
   }
 
@@ -443,26 +444,26 @@ export class DateFieldController {
     const text = input.value.trim();
     if (!text) return { status: "clear", value: "" };
     const parsed = this.adapter.parse(text);
-    if (!parsed) return this._fail("invalidDate");
+    if (!parsed) return this.#fail("invalidDate");
     const answer = this.availability?.(parsed) ?? { status: "enabled" };
     if (answer.status === "unknown" && options.unknown !== "unavailable") {
       if (this.hidden) this.hidden.value = "";
       // Not an error yet: the submission gate holds, nothing is announced.
-      this._status = "pending";
-      this._setError("checkingDate");
+      this.#status = "pending";
+      this.#setError("checkingDate");
       return { status: "pending", date: parsed };
     }
     if (answer.status !== "enabled") {
-      return { ...this._fail(answer.code || "unavailableDate"), date: parsed };
+      return { ...this.#fail(answer.code || "unavailableDate"), date: parsed };
     }
     return { status: "ok", value: parsed, date: parsed };
   }
 
   /** @param {ValidityCode} code @returns {{status: "invalid"}} */
-  _fail(code) {
+  #fail(code) {
     if (this.hidden) this.hidden.value = "";
-    this._status = "invalid";
-    this._setError(code, true);
+    this.#status = "invalid";
+    this.#setError(code, true);
     return { status: "invalid" };
   }
 
@@ -475,11 +476,11 @@ export class DateFieldController {
     if (next && !isDate(next)) throw new TypeError(`Invalid date-picker value: ${next}`);
     // Applying a value replaces any draft, pending or invalid included.
     this.canonical = next;
-    this._status = "clean";
+    this.#status = "clean";
     if (this.hidden) this.hidden.value = next;
     if (options.format !== false) this.input.value = next ? this.adapter.format(next) : "";
-    this._entryText = this.input.value;
-    this._setError("");
+    this.#entryText = this.input.value;
+    this.#setError("");
   }
 
   /** Restore value from `input.defaultValue` (native form reset). */
@@ -496,16 +497,16 @@ export class DateFieldController {
    * pause: a reconnected picker rebuilds a new controller from the live DOM. */
   teardown() {
     const input = this.input;
-    this._status = "clean";
-    this._attributeObserver?.disconnect();
-    this._attributeObserver = null;
+    this.#status = "clean";
+    this.#attributeObserver?.disconnect();
+    this.#attributeObserver = null;
     setInputValidity(input, "");
-    if (this._generatedMaxLength !== null) input.removeAttribute("maxlength");
-    if (this._generatedPlaceholder) input.removeAttribute("placeholder");
-    if (this._generatedInputMode) input.removeAttribute("inputmode");
-    if (this._originalName !== null) input.setAttribute("name", this._originalName);
-    if (this._describedBy !== null) {
-      if (this._describedBy) input.setAttribute("aria-describedby", this._describedBy);
+    if (this.#generatedMaxLength !== null) input.removeAttribute("maxlength");
+    if (this.#generatedPlaceholder) input.removeAttribute("placeholder");
+    if (this.#generatedInputMode) input.removeAttribute("inputmode");
+    if (this.#originalName !== null) input.setAttribute("name", this.#originalName);
+    if (this.#describedBy !== null) {
+      if (this.#describedBy) input.setAttribute("aria-describedby", this.#describedBy);
       else input.removeAttribute("aria-describedby");
       for (const name of ["role", "aria-haspopup", "aria-expanded", "aria-controls"])
         input.removeAttribute(name);

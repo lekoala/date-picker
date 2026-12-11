@@ -275,7 +275,7 @@ The host learns about an accepted activation after `dateactivate` has finished d
 
 Writing `value`/`range` from a request listener is unsupported, and the component does not try to detect it: refuse a date with `preventDefault()`, or assign the value you want from a notification. One check remains after the dispatch, because it is cheap and a listener may legitimately close a dialog: if the calendar was disconnected, the activation stops there.
 
-A notification is dispatched once the state, the DOM, the hidden fields, the validity and the popup are final for that operation. The operation ends there: nothing from it is painted or applied afterwards, so a write made by a notification listener is the last word. In the picker, an operation that spans several steps (a grid pick that sets the value, closes the popup and returns focus) queues its notifications and dispatches them in order at the end (`_operate()`): a `valuechange` listener already sees the popup closed, and may reopen it. The popup's change is queued first (`close` before `valuechange`/`rangechange`), so a listener that reopens it is never followed by a stale `close`. A queued `valuechange`/`rangechange` whose value is no longer current (a `close` listener assigned another one, which was notified at once) is dropped, so the last value event always matches the state; `input`/`change` carry no value and are still dispatched.
+A notification is dispatched once the state, the DOM, the hidden fields, the validity and the popup are final for that operation. The operation ends there: nothing from it is painted or applied afterwards, so a write made by a notification listener is the last word. In the picker, an operation that spans several steps (a grid pick that sets the value, closes the popup and returns focus) queues its notifications and dispatches them in order at the end (`#operate()`): a `valuechange` listener already sees the popup closed, and may reopen it. The popup's change is queued first (`close` before `valuechange`/`rangechange`), so a listener that reopens it is never followed by a stale `close`. A queued `valuechange`/`rangechange` whose value is no longer current (a `close` listener assigned another one, which was notified at once) is dropped, so the last value event always matches the state; `input`/`change` carry no value and are still dispatched.
 
 Focus is the one projection that cannot be final synchronously: it is moved in a timer, because Chromium drops a `focus()` made from a `keydown` handler. That deferred move yields to the notifications that ran before it: an opening cancels it, and a focus the application moved outside the popup (a listener advancing to the next field or a time companion) is kept. It only restores a focus still inside the closed popup or lost to `<body>`.
 
@@ -349,7 +349,7 @@ Name the authority before touching sync code; everything else is a projection re
 | calendar view | `CalendarModel` | DOM |
 | availability | the calendar's source cache, written only by loads | resolved date state, validity |
 | draft | input text | re-read at commit; one status `clean \| editing \| pending \| invalid` (§11.1) |
-| native default | `input.defaultValue` | restored by reset; `_generatedDefault` separates a generated default from an application one |
+| native default | `input.defaultValue` | restored by reset; `#generatedDefault` separates a generated default from an application one |
 
 Priority rules:
 

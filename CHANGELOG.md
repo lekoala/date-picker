@@ -20,6 +20,7 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 - Writing `input.value` directly on an enhanced date input is unsupported: the visible text belongs to the user, and a value is assigned through `value`/`range`. An unparsable authored `value` is kept at connect as a draft that the next commit or `validate()` reads.
 - While enhanced, the picker exclusively owns custom validity and `aria-invalid` on its date inputs, from connect: an `aria-invalid` present in the HTML is replaced by the picker's own state (render a server error as a message linked through `aria-describedby`). Teardown clears both unconditionally, so an application message set on an enhanced input does not survive a disconnect.
 - The app-owned endpoint drag recipe (`docs/CALENDAR-INTEGRATION.md`) drops its gesture generation and post-`await` range check: with a synchronous `activateDate()`, nothing can change the range between the check and the write.
+- Component internals are JavaScript private members (`#name`). The undocumented `_`-prefixed fields and methods of `<date-calendar>`, `<date-picker>` and the entry mask are no longer reachable from outside, and the published `DateMask` declaration no longer lists them. The browser floor is unchanged: private methods (Chrome 84, Firefox 90, Safari 15) predate the CSS features the calendar already requires.
 
 ### Fixed
 

@@ -1,5 +1,6 @@
 import { DateCalendarElement } from "./date-calendar.js";
 export declare class DatePickerElement extends HTMLElement {
+    #private;
     static observedAttributes: string[];
     /** @public @param {Partial<import("./control-classes.js").ControlClasses>} classes */
     static setDefaultControlClasses(classes: Partial<import("./control-classes.js").ControlClasses>): void;
@@ -34,7 +35,6 @@ export declare class DatePickerElement extends HTMLElement {
         rangeOrderStart: string;
         rangeOrderEnd: string;
     };
-    constructor();
     connectedCallback(): void;
     disconnectedCallback(): void;
     /** @param {string} name @param {string|null} oldValue @param {string|null} newValue */

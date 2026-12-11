@@ -105,65 +105,61 @@ export class DateCalendarElement extends HTMLElement {
     return getDefaultMessages();
   }
 
+  #id = `date-calendar-${++uid}`;
+  #model = new CalendarModel();
+  #connected = false;
+  /** Connection lifetime token. Deferred work captures it, never reads it late. */
+  /** @type {AbortController | null} */
+  #session = null;
+  #rendering = false;
+  /**
+   * Stable skeleton, built once by #build() and owned by the component for
+   * its whole life (§11.3): it is projected, never checked or repaired.
+   * @type {import("./day-view.js").CalendarDom | null}
+   */
+  #dom = null;
+  /** Dates of the rendered grid rows (first date, week count, week numbers). */
+  #gridKey = "";
+  /** @type {DateSource | null} */
+  #source = null;
+  #sourceStates = new Map();
+  #loadedRanges = new Set();
+  /** @type {AbortController | null} */
+  #loadController = null;
+  #loadingKey = "";
+  /** @type {Promise<"loaded" | "cancelled" | "failed"> | null} */
+  #loadingPromise = null;
+  /** @type {DateStateResolver | null} */
+  #dateState = null;
+  /** @type {DayRenderer | null} */
+  #renderDay = null;
+  /** @type {DateDisabledPredicate | null} */
+  #isDateDisabled = null;
+  /** @type {DateRange} */
+  #highlightedRange = { start: "", end: "" };
+  /** @type {Map<string, DateState>} States of the current rendered grid. */
+  #renderedStates = new Map();
+  /** @type {typeof import("./messages.js").DEFAULT_MESSAGES | null} */
+  #messages = null;
+  /** @type {Partial<import("./control-classes.js").ControlClasses> | null} */
+  #controlClasses = null;
+  /** @type {(() => void) | null} */
+  #stopDefaultMessages = null;
+  /** @type {(() => void) | null} */
+  #stopDefaultControlClasses = null;
+
   constructor() {
     super();
-    this._id = `date-calendar-${++uid}`;
-    this._model = new CalendarModel();
-    this._connected = false;
-    /** Connection lifetime token. Deferred work captures it, never reads it late. */
-    /** @type {AbortController | null} */
-    this._session = null;
-    this._rendering = false;
-    /**
-     * Stable skeleton, built once by _build() and owned by the component for
-     * its whole life (§11.3): it is projected, never checked or repaired.
-     * @type {{heading: HTMLHeadingElement, header: HTMLElement, monthLabel: HTMLLabelElement,
-     *   month: HTMLSelectElement, yearLabel: HTMLLabelElement, year: HTMLInputElement,
-     *   prev: HTMLButtonElement, next: HTMLButtonElement, head: HTMLElement, body: HTMLElement} | null}
-     */
-    this._dom = null;
-    /** Dates of the rendered grid rows (first date, week count, week numbers). */
-    this._gridKey = "";
-    /** @type {DateSource | null} */
-    this._source = null;
     /** Host composition hook, called synchronously after an accepted
      * `dateactivate` has finished dispatching (internal contract with the
      * picker; not public API).
      * @type {((date: string, origin: "user" | "api") => void) | null} */
     this._activationHost = null;
-    this._sourceStates = new Map();
-    this._loadedRanges = new Set();
-    this._loadController = null;
-    this._loadingKey = "";
-    /** @type {Promise<"loaded" | "cancelled" | "failed"> | null} */
-    this._loadingPromise = null;
-    /** @type {DateStateResolver | null} */
-    this._dateState = null;
-    /** @type {DayRenderer | null} */
-    this._renderDay = null;
-    /** @type {DateDisabledPredicate | null} */
-    this._isDateDisabled = null;
-    /** @type {DateRange} */
-    this._highlightedRange = { start: "", end: "" };
-    /** @type {Map<string, DateState>} States of the current rendered grid. */
-    this._renderedStates = new Map();
-    /** @type {typeof import("./messages.js").DEFAULT_MESSAGES | null} */
-    this._messages = null;
-    /** @type {Partial<import("./control-classes.js").ControlClasses> | null} */
-    this._controlClasses = null;
-    /** @type {(() => void) | null} */
-    this._stopDefaultMessages = null;
-    /** @type {(() => void) | null} */
-    this._stopDefaultControlClasses = null;
-    this._onClick = this._onClick.bind(this);
-    this._onChange = this._onChange.bind(this);
-    this._onKeyDown = this._onKeyDown.bind(this);
-    this._onFocusIn = this._onFocusIn.bind(this);
   }
 
   connectedCallback() {
-    if (this._connected) return;
-    this._session = createSession();
+    if (this.#connected) return;
+    this.#session = createSession();
     upgradeProperties(this, [
       "locale",
       "min",
@@ -183,45 +179,45 @@ export class DateCalendarElement extends HTMLElement {
       "value",
       "display",
     ]);
-    this._normalizeAttributes();
-    this._syncModel();
+    this.#normalizeAttributes();
+    this.#syncModel();
     // An authored display may be non-canonical or outside the renderable
     // window: reflect the clamped model month rather than keeping author text
     // that the model never accepted.
-    if (this.hasAttribute("display")) this._reflect("display", this._model.display);
+    if (this.hasAttribute("display")) this.#reflect("display", this.#model.display);
     upgradeProperties(this, ["focusedDate"]);
-    this._stopDefaultControlClasses = subscribeDefaultControlClasses(() => {
-      if (usesDefaultControlClasses(this._controlClasses)) this.render();
+    this.#stopDefaultControlClasses = subscribeDefaultControlClasses(() => {
+      if (usesDefaultControlClasses(this.#controlClasses)) this.render();
     });
-    this._stopDefaultMessages = subscribeDefaultMessages(() => {
-      if (this._messages === null) this.render();
+    this.#stopDefaultMessages = subscribeDefaultMessages(() => {
+      if (this.#messages === null) this.render();
     });
-    this._connected = true;
-    const { signal } = this._session;
-    this.addEventListener("click", this._onClick, { signal });
-    this.addEventListener("change", this._onChange, { signal });
-    this.addEventListener("keydown", this._onKeyDown, { signal });
-    this.addEventListener("focusin", this._onFocusIn, { signal });
+    this.#connected = true;
+    const { signal } = this.#session;
+    this.addEventListener("click", this.#onClick, { signal });
+    this.addEventListener("change", this.#onChange, { signal });
+    this.addEventListener("keydown", this.#onKeyDown, { signal });
+    this.addEventListener("focusin", this.#onFocusIn, { signal });
     this.render();
   }
 
   disconnectedCallback() {
-    this._stopDefaultControlClasses?.();
-    this._stopDefaultControlClasses = null;
-    this._stopDefaultMessages?.();
-    this._stopDefaultMessages = null;
-    this._connected = false;
-    this._loadController?.abort();
-    this._loadController = null;
-    this._loadingKey = "";
-    this._loadingPromise = null;
+    this.#stopDefaultControlClasses?.();
+    this.#stopDefaultControlClasses = null;
+    this.#stopDefaultMessages?.();
+    this.#stopDefaultMessages = null;
+    this.#connected = false;
+    this.#loadController?.abort();
+    this.#loadController = null;
+    this.#loadingKey = "";
+    this.#loadingPromise = null;
     this.removeAttribute("data-loading");
-    this._session?.abort();
-    this._session = null;
+    this.#session?.abort();
+    this.#session = null;
   }
 
   /** Establish canonical connect-time constraints. */
-  _normalizeAttributes() {
+  #normalizeAttributes() {
     const value = this.getAttribute("value");
     if (value && !isDate(value)) this.removeAttribute("value");
     for (const name of ["min", "max"]) {
@@ -232,18 +228,18 @@ export class DateCalendarElement extends HTMLElement {
 
   /** @param {string} name @param {string|null} _oldValue @param {string|null} newValue */
   attributeChangedCallback(name, _oldValue, newValue) {
-    if (this._rendering) return;
+    if (this.#rendering) return;
     // Attributes are prepared offline and normalized at connect: no reflection,
     // model sync or render runs on a detached element.
-    if (!this._connected) return;
+    if (!this.#connected) return;
     if (name === "value" && newValue && !isDate(newValue)) {
-      this._reflect("value", this._model.value);
+      this.#reflect("value", this.#model.value);
       return;
     }
     if ((name === "min" || name === "max") && newValue && !isDate(newValue)) {
-      this._reflect(name, "");
-      if (this._connected) {
-        this._syncModel();
+      this.#reflect(name, "");
+      if (this.#connected) {
+        this.#syncModel();
         this.render();
       }
       return;
@@ -252,20 +248,20 @@ export class DateCalendarElement extends HTMLElement {
       try {
         if (monthKey(newValue) !== newValue) throw new TypeError("Non-canonical month");
       } catch {
-        this._reflect("display", this._model.display);
+        this.#reflect("display", this.#model.display);
         return;
       }
     }
-    this._syncModel();
-    // _syncModel may clamp the display (canonical edges): reflect the model
+    this.#syncModel();
+    // #syncModel may clamp the display (canonical edges): reflect the model
     // back so property, attribute and rendered grid never disagree.
-    if (name === "display" && this.hasAttribute("display")) this._reflect("display", this._model.display);
+    if (name === "display" && this.hasAttribute("display")) this.#reflect("display", this.#model.display);
     this.render();
   }
 
   /** Run a focus microtask only in the connection that scheduled it. @param {() => void} callback */
-  _queueFocus(callback) {
-    const session = this._session;
+  #queueFocus(callback) {
+    const session = this.#session;
     if (!session) return;
     queueMicrotask(guard(session.signal, callback));
   }
@@ -282,39 +278,39 @@ export class DateCalendarElement extends HTMLElement {
 
   /** @public */
   get value() {
-    return this._model.value;
+    return this.#model.value;
   }
 
   set value(value) {
     const next = value || "";
     if (next && !isDate(next)) throw new TypeError(`Invalid calendar value: ${next}`);
-    if (next === this._model.value) {
-      this._reflect("value", next);
+    if (next === this.#model.value) {
+      this.#reflect("value", next);
       return;
     }
-    this._model.setValue(next);
-    this._reflect("value", next);
+    this.#model.setValue(next);
+    this.#reflect("value", next);
     // The month and the resolved day states do not depend on the value.
-    if (this._connected) this._paint();
+    if (this.#connected) this.#paint();
   }
 
   /** @public */
   get display() {
-    return this._model.display;
+    return this.#model.display;
   }
 
   set display(value) {
-    this._setDisplay(value, { emit: false });
+    this.#setDisplay(value, { emit: false });
   }
 
   /** @public */
   get focusedDate() {
-    return this._model.focused;
+    return this.#model.focused;
   }
 
   set focusedDate(value) {
     const next = value || "";
-    if (next === this._model.focused) return;
+    if (next === this.#model.focused) return;
     this.focusDate(next, { moveFocus: false });
   }
 
@@ -370,14 +366,14 @@ export class DateCalendarElement extends HTMLElement {
 
   /** @public */
   get highlightedRange() {
-    return { ...this._highlightedRange };
+    return { ...this.#highlightedRange };
   }
 
   set highlightedRange(value) {
-    this._highlightedRange = normalizeRange(value);
+    this.#highlightedRange = normalizeRange(value);
     // Presentation over the same grid: a band never rebuilds it, so a live
     // preview keeps the renderDay() nodes and the roving focus.
-    if (this._connected) this._paint();
+    if (this.#connected) this.#paint();
   }
 
   /** @public */
@@ -404,101 +400,101 @@ export class DateCalendarElement extends HTMLElement {
    * @returns {import("./control-classes.js").ControlClasses}
    */
   get controlClasses() {
-    return resolveControlClasses(this._controlClasses);
+    return resolveControlClasses(this.#controlClasses);
   }
 
   /** @param {Partial<import("./control-classes.js").ControlClasses> | null} value */
   set controlClasses(value) {
     const previous = this.controlClasses;
-    this._controlClasses = normalizeControlClasses(value);
+    this.#controlClasses = normalizeControlClasses(value);
     if (sameControlClasses(previous, this.controlClasses)) return;
-    if (this._connected) this.render();
+    if (this.#connected) this.render();
   }
 
   /** @public @returns {typeof import("./messages.js").DEFAULT_MESSAGES} */
   get messages() {
-    return this._messages ?? getDefaultMessages();
+    return this.#messages ?? getDefaultMessages();
   }
 
   /** @param {Partial<typeof import("./messages.js").DEFAULT_MESSAGES> | null} value */
   set messages(value) {
-    this._messages = value == null ? null : { ...getDefaultMessages(), ...value };
-    if (this._connected) this.render();
+    this.#messages = value == null ? null : { ...getDefaultMessages(), ...value };
+    if (this.#connected) this.render();
   }
 
   /** @public @returns {DateSource | null} */
   get source() {
-    return this._source;
+    return this.#source;
   }
 
   set source(value) {
-    this._source = value || null;
+    this.#source = value || null;
     this.refreshSource();
   }
 
   /** @public @returns {DateStateResolver | null} */
   get dateState() {
-    return this._dateState;
+    return this.#dateState;
   }
 
   set dateState(value) {
-    this._dateState = typeof value === "function" ? value : null;
-    if (this._connected) this.render();
+    this.#dateState = typeof value === "function" ? value : null;
+    if (this.#connected) this.render();
   }
 
   /** @public @returns {DayRenderer | null} */
   get renderDay() {
-    return this._renderDay;
+    return this.#renderDay;
   }
 
   set renderDay(value) {
-    this._renderDay = typeof value === "function" ? value : null;
-    if (this._connected) this.render();
+    this.#renderDay = typeof value === "function" ? value : null;
+    if (this.#connected) this.render();
   }
 
   /** @public @returns {DateDisabledPredicate | null} */
   get isDateDisabled() {
-    return this._isDateDisabled;
+    return this.#isDateDisabled;
   }
 
   set isDateDisabled(value) {
-    this._isDateDisabled = typeof value === "function" ? value : null;
-    if (this._connected) this.render();
+    this.#isDateDisabled = typeof value === "function" ? value : null;
+    if (this.#connected) this.render();
   }
 
-  _syncModel() {
+  #syncModel() {
     const firstDay = this.firstDay;
-    this._model.firstDay = firstDay;
+    this.#model.firstDay = firstDay;
     const attrValue = this.getAttribute("value") || "";
-    if (!attrValue || isDate(attrValue)) this._model.value = attrValue;
+    if (!attrValue || isDate(attrValue)) this.#model.value = attrValue;
     const attrDisplay = this.getAttribute("display") || "";
     if (attrDisplay) {
       try {
-        this._model.setDisplay(clampDisplayMonth(attrDisplay, firstDay));
+        this.#model.setDisplay(clampDisplayMonth(attrDisplay, firstDay));
       } catch {
         // Invalid author markup falls back to the current model display.
       }
-    } else if (this._model.value) {
-      this._model.display = monthKey(this._model.value);
-      this._model.focused = this._model.value;
+    } else if (this.#model.value) {
+      this.#model.display = monthKey(this.#model.value);
+      this.#model.focused = this.#model.value;
     }
-    this._model.focused = this._clamp(this._model.focused);
-    if (!this.getAttribute("display")) this._model.display = monthKey(this._model.focused);
+    this.#model.focused = this.#clamp(this.#model.focused);
+    if (!this.getAttribute("display")) this.#model.display = monthKey(this.#model.focused);
   }
 
   /** @param {string} name @param {string} value */
-  _reflect(name, value) {
-    this._rendering = true;
+  #reflect(name, value) {
+    this.#rendering = true;
     if (value) {
       if (this.getAttribute(name) !== value) this.setAttribute(name, value);
     } else if (this.hasAttribute(name)) {
       this.removeAttribute(name);
     }
-    this._rendering = false;
+    this.#rendering = false;
   }
 
   /** @param {string} value */
-  _clamp(value) {
+  #clamp(value) {
     const bounded = clampDate(value, this.min, this.max);
     const month = monthKey(bounded);
     const safeMonth = clampDisplayMonth(month, this.firstDay);
@@ -512,7 +508,7 @@ export class DateCalendarElement extends HTMLElement {
     return compareDates(candidate, last) > 0 ? last : candidate;
   }
 
-  _weeks(display = this.display) {
+  #weeks(display = this.display) {
     return getMonthWeeks(clampDisplayMonth(display, this.firstDay), {
       firstDay: this.firstDay,
       fixedWeeks: this.fixedWeeks,
@@ -520,8 +516,8 @@ export class DateCalendarElement extends HTMLElement {
   }
 
   /** @param {string} [display] */
-  _range(display = this.display) {
-    const weeks = this._weeks(display);
+  #range(display = this.display) {
+    const weeks = this.#weeks(display);
     const first = weeks[0];
     const last = weeks[weeks.length - 1];
     if (!first || !last) throw new Error("Calendar month produced no weeks");
@@ -530,7 +526,7 @@ export class DateCalendarElement extends HTMLElement {
 
   /** @public @param {string} date @returns {DateState & {disabled: boolean}} */
   getDateState(date) {
-    return this._resolveDateState(date, this.min, this.max);
+    return this.#resolveDateState(date, this.min, this.max);
   }
 
   /**
@@ -539,54 +535,54 @@ export class DateCalendarElement extends HTMLElement {
    * @param {string} date @param {string} min @param {string} max
    * @returns {DateState & {disabled: boolean}}
    */
-  _resolveDateState(date, min, max) {
-    const fromSource = this._sourceStates.get(date) || {};
-    const local = this._dateState?.(date, { ...fromSource }) || {};
+  #resolveDateState(date, min, max) {
+    const fromSource = this.#sourceStates.get(date) || {};
+    const local = this.#dateState?.(date, { ...fromSource }) || {};
     const state = { ...fromSource, ...local };
     const outsideBounds = (min && compareDates(date, min) < 0) || (max && compareDates(date, max) > 0);
     const explicitlyEnabled = state.enabled === true;
     // min/max > resolved state.disabled > isDateDisabled(), unless resolved
     // state.enabled === true lifts only isDateDisabled().
-    const disabledByRule = explicitlyEnabled ? false : Boolean(this._isDateDisabled?.(date));
+    const disabledByRule = explicitlyEnabled ? false : Boolean(this.#isDateDisabled?.(date));
     const disabled = Boolean(outsideBounds) || Boolean(state.disabled) || disabledByRule;
     return { ...state, disabled };
   }
 
   /** @public */
   async refreshSource() {
-    this._loadController?.abort();
-    this._loadController = null;
-    this._loadingKey = "";
-    this._loadingPromise = null;
-    this._loadedRanges.clear();
-    this._sourceStates.clear();
-    if (this._connected) {
+    this.#loadController?.abort();
+    this.#loadController = null;
+    this.#loadingKey = "";
+    this.#loadingPromise = null;
+    this.#loadedRanges.clear();
+    this.#sourceStates.clear();
+    if (this.#connected) {
       this.render();
-      await this._loadDisplay(this.display);
+      await this.#loadDisplay(this.display);
     }
   }
 
   /** @public Ensure source state exists for the month containing a typed/selected date.
    * @param {string} date @returns {Promise<boolean>} */
   async ensureDate(date) {
-    if (!isDate(date) || !this._source) return true;
+    if (!isDate(date) || !this.#source) return true;
     // A load started while detached is tied to no session: fail closed.
-    if (!this._connected) return false;
-    return (await this._loadDisplay(monthKey(date), false)) === "loaded";
+    if (!this.#connected) return false;
+    return (await this.#loadDisplay(monthKey(date), false)) === "loaded";
   }
 
   /** @param {string} display @param {boolean} [rerender] @returns {Promise<"loaded" | "cancelled" | "failed">} */
-  async _loadDisplay(display, rerender = true) {
-    if (!this._source) return "loaded";
-    const range = this._range(display);
+  async #loadDisplay(display, rerender = true) {
+    if (!this.#source) return "loaded";
+    const range = this.#range(display);
     const key = `${range.start}/${range.end}`;
-    if (this._loadedRanges.has(key)) return "loaded";
-    if (key === this._loadingKey && this._loadingPromise) return this._loadingPromise;
-    this._loadController?.abort();
+    if (this.#loadedRanges.has(key)) return "loaded";
+    if (key === this.#loadingKey && this.#loadingPromise) return this.#loadingPromise;
+    this.#loadController?.abort();
     const controller = new AbortController();
-    this._loadController = controller;
-    this._loadingKey = key;
-    const source = this._source;
+    this.#loadController = controller;
+    this.#loadingKey = key;
+    const source = this.#source;
     const promise = (async () => {
       this.toggleAttribute("data-loading", true);
       this.dispatchEvent(new CustomEvent("dateloadstart", { detail: range, bubbles: true }));
@@ -604,14 +600,14 @@ export class DateCalendarElement extends HTMLElement {
           if (dates != null && typeof dates !== "object")
             throw new TypeError("Date source payload must be an object or an array");
         }
-        for (const [date, state] of normalizeDateStates(payload)) this._sourceStates.set(date, state);
-        this._loadedRanges.add(key);
+        for (const [date, state] of normalizeDateStates(payload)) this.#sourceStates.set(date, state);
+        this.#loadedRanges.add(key);
         this.dispatchEvent(new CustomEvent("dateloadend", { detail: range, bubbles: true }));
         // A load only changes availability: the grid is reprojected, never
         // the header, so a year being typed keeps its text.
-        if (rerender && this._dom && this._connected && monthKey(this.display) === monthKey(display)) {
-          this._renderGrid(this._dom);
-          this._paint();
+        if (rerender && this.#dom && this.#connected && monthKey(this.display) === monthKey(display)) {
+          this.#renderGrid(this.#dom);
+          this.#paint();
         }
         return "loaded";
       } catch (error) {
@@ -622,32 +618,32 @@ export class DateCalendarElement extends HTMLElement {
         // All cleanup belongs to the controller that started this load: a
         // stale operation must never clear the key or promise of a newer load
         // for the same month (a reconnect can start one immediately).
-        if (this._loadController === controller) {
-          this._loadController = null;
-          this._loadingKey = "";
-          this._loadingPromise = null;
+        if (this.#loadController === controller) {
+          this.#loadController = null;
+          this.#loadingKey = "";
+          this.#loadingPromise = null;
           this.removeAttribute("data-loading");
         }
       }
     })();
-    this._loadingPromise = promise;
+    this.#loadingPromise = promise;
     return promise;
   }
 
   /** @param {string} display @param {{emit?:boolean}} [options] */
-  _setDisplay(display, options = {}) {
-    const previous = this._model.display;
-    this._model.setDisplay(clampDisplayMonth(display, this.firstDay));
-    this._model.focused = this._clamp(this._model.focused);
-    this._model.display = monthKey(this._model.focused);
-    this._reflect("display", this._model.display);
-    if (this._connected) this.render();
-    if (options.emit !== false && previous !== this._model.display) this._emitDisplayChange();
-    return this._model.display;
+  #setDisplay(display, options = {}) {
+    const previous = this.#model.display;
+    this.#model.setDisplay(clampDisplayMonth(display, this.firstDay));
+    this.#model.focused = this.#clamp(this.#model.focused);
+    this.#model.display = monthKey(this.#model.focused);
+    this.#reflect("display", this.#model.display);
+    if (this.#connected) this.render();
+    if (options.emit !== false && previous !== this.#model.display) this.#emitDisplayChange();
+    return this.#model.display;
   }
 
-  _emitDisplayChange() {
-    const range = this._range();
+  #emitDisplayChange() {
+    const range = this.#range();
     this.dispatchEvent(
       new CustomEvent("displaychange", {
         detail: { display: this.display, ...range },
@@ -658,21 +654,21 @@ export class DateCalendarElement extends HTMLElement {
 
   /** @public */
   previousMonth() {
-    if (!this._canStepMonth(-1)) return this.display;
-    return this._setDisplay(stepMonthKey(this.display, -1) ?? this.display);
+    if (!this.#canStepMonth(-1)) return this.display;
+    return this.#setDisplay(stepMonthKey(this.display, -1) ?? this.display);
   }
 
   /** @public */
   nextMonth() {
-    if (!this._canStepMonth(1)) return this.display;
-    return this._setDisplay(stepMonthKey(this.display, 1) ?? this.display);
+    if (!this.#canStepMonth(1)) return this.display;
+    return this.#setDisplay(stepMonthKey(this.display, 1) ?? this.display);
   }
 
   /** Whether stepping `amount` months from `display` reaches a month inside
    * `min`/`max`. One rule for the action and for the button's
    * `aria-disabled`, so an inert button never moves the keyboard target.
    * @param {number} amount */
-  _canStepMonth(amount) {
+  #canStepMonth(amount) {
     const target = stepMonthKey(this.display, amount);
     // A month the display would clamp back (a Monday-first December 9999
     // cannot be rendered) is not a step either.
@@ -684,21 +680,21 @@ export class DateCalendarElement extends HTMLElement {
   /** @public @param {string} date @param {{moveFocus?:boolean}} [options] */
   focusDate(date, options = {}) {
     if (!isDate(date)) throw new TypeError(`Invalid date: ${date}`);
-    const next = this._clamp(date);
+    const next = this.#clamp(date);
     const previousDisplay = this.display;
-    const previousFocused = this._model.focused;
+    const previousFocused = this.#model.focused;
     const moveFocus = options.moveFocus !== false;
-    this._model.setFocused(next);
-    this._reflect("display", this._model.display);
+    this.#model.setFocused(next);
+    this.#reflect("display", this.#model.display);
     if (previousDisplay !== this.display) {
-      if (this._connected) this.render();
-      this._emitDisplayChange();
-    } else if (this._connected && previousFocused !== this._model.focused) {
+      if (this.#connected) this.render();
+      this.#emitDisplayChange();
+    } else if (this.#connected && previousFocused !== this.#model.focused) {
       // Same month: no full render, the roving tab stop moves with the paint.
-      this._paint();
+      this.#paint();
       if (moveFocus) this.focusGrid();
     }
-    if (moveFocus) this._queueFocus(() => this.focusGrid());
+    if (moveFocus) this.#queueFocus(() => this.focusGrid());
   }
 
   /** @public */
@@ -716,11 +712,11 @@ export class DateCalendarElement extends HTMLElement {
    */
   _syncHostValue(value) {
     const next = value || "";
-    if (next === this._model.value) return;
-    this._model.setValue(next);
-    this._reflect("value", next);
+    if (next === this.#model.value) return;
+    this.#model.setValue(next);
+    this.#reflect("value", next);
     // The month and the resolved day states do not depend on the value.
-    if (this._connected) this._paint();
+    if (this.#connected) this.#paint();
   }
 
   /**
@@ -732,13 +728,13 @@ export class DateCalendarElement extends HTMLElement {
    */
   _availability(date) {
     if (this.getDateState(date).disabled) return "disabled";
-    if (this._source && !this._isLoaded(date)) return "unknown";
+    if (this.#source && !this.#isLoaded(date)) return "unknown";
     return "enabled";
   }
 
   /** Whether a completed load covered `date`. @param {string} date */
-  _isLoaded(date) {
-    for (const key of this._loadedRanges) {
+  #isLoaded(date) {
+    for (const key of this.#loadedRanges) {
       const [start, end] = key.split("/");
       if (compareDates(date, start) >= 0 && compareDates(date, end) <= 0) return true;
     }
@@ -757,18 +753,18 @@ export class DateCalendarElement extends HTMLElement {
    * @param {string} date @returns {boolean}
    */
   activateDate(date) {
-    return this._activate(date, "api");
+    return this.#activate(date, "api");
   }
 
   /** @param {string} date @param {"user" | "api"} origin @returns {boolean} */
-  _activate(date, origin) {
-    if (!this._connected || !isDate(date)) return false;
+  #activate(date, origin) {
+    if (!this.#connected || !isDate(date)) return false;
     const availability = this._availability(date);
     if (availability === "unknown") {
       // Nothing is activated or replayed. A user pick asks for the month
       // again, so a click after a failed load is how the user retries; an
       // in-flight load of the same month is reused, not restarted.
-      if (origin === "user") void this._loadDisplay(monthKey(date));
+      if (origin === "user") void this.#loadDisplay(monthKey(date));
       return false;
     }
     const state = this.getDateState(date);
@@ -776,20 +772,20 @@ export class DateCalendarElement extends HTMLElement {
       this.dispatchEvent(new CustomEvent("dateinvalid", { detail: { date, state }, bubbles: true }));
       return false;
     }
-    const session = this._session;
+    const session = this.#session;
     const accepted = this.dispatchEvent(
       new CustomEvent("dateactivate", { detail: { date, state }, bubbles: true, cancelable: true }),
     );
     // A request listener may cancel; writing state from it is unsupported and
     // not detected (§11.2). A listener that disconnected the calendar, even
     // if it reconnected it, ended this session: the activation stops here.
-    if (!accepted || !session || session.signal.aborted || this._session !== session) return false;
+    if (!accepted || !session || session.signal.aborted || this.#session !== session) return false;
     if (this.selection === "single") {
-      this._model.setValue(date);
-      this._reflect("value", date);
+      this.#model.setValue(date);
+      this.#reflect("value", date);
       // Projection before notification: paint first, then dispatch, so a
       // listener assigning a newer value renders last.
-      if (monthKey(date) === this.display) this._paint();
+      if (monthKey(date) === this.display) this.#paint();
       else this.render();
       this.dispatchEvent(new CustomEvent("datechange", { detail: { value: date }, bubbles: true }));
       this.dispatchEvent(new Event("change", { bubbles: true }));
@@ -802,7 +798,7 @@ export class DateCalendarElement extends HTMLElement {
   }
 
   /** @param {MouseEvent} event */
-  _onClick(event) {
+  #onClick(event) {
     const target = event.target;
     if (!(target instanceof Element)) return;
     const nav = target.closest("[data-calendar-action]");
@@ -821,88 +817,88 @@ export class DateCalendarElement extends HTMLElement {
     // emits displaychange. Cancelling the activation below does not cancel
     // this navigation — the render already reflects the model.
     this.focusDate(date, { moveFocus: false });
-    this._activate(date, "user");
+    this.#activate(date, "user");
   }
 
   /** @param {Event} event */
-  _onChange(event) {
+  #onChange(event) {
     const target = event.target;
     if (target instanceof HTMLSelectElement && target.matches(".dp-month-select")) {
-      this._setDisplay(`${this.display.slice(0, 4)}-${target.value}`);
+      this.#setDisplay(`${this.display.slice(0, 4)}-${target.value}`);
       return;
     }
     if (target instanceof HTMLInputElement && target.matches(".dp-year-input")) {
       const year = Number(target.value);
-      // 9999-12 overflows into 10000, but _setDisplay() clamps it to 9999-11.
+      // 9999-12 overflows into 10000, but #setDisplay() clamps it to 9999-11.
       if (!Number.isInteger(year) || year < 1 || year > 9999) {
-        if (this._connected) this.render(false);
+        if (this.#connected) this.render(false);
         return;
       }
-      this._setDisplay(`${String(year).padStart(4, "0")}-${this.display.slice(5, 7)}`);
+      this.#setDisplay(`${String(year).padStart(4, "0")}-${this.display.slice(5, 7)}`);
     }
   }
 
   /**
    * Real DOM focus is the single source of truth for `datefocus`: the model is
    * synced here and the event is announced from here, so the temporary focus
-   * arithmetic in `_onKeyDown` cannot emit phantom events, and setting
+   * arithmetic in `#onKeyDown` cannot emit phantom events, and setting
    * `focusedDate` without moving focus stays silent.
    * @param {FocusEvent} event
    */
-  _onFocusIn(event) {
+  #onFocusIn(event) {
     const target = event.target;
     if (!(target instanceof HTMLTableCellElement) || !target.matches(".dp-day[data-date]")) return;
     const date = target.dataset.date || "";
     if (!isDate(date)) return;
-    this._model.focused = date;
+    this.#model.focused = date;
     // A pointer focuses the cell directly; keep exactly one tab stop on it.
-    this._paint();
+    this.#paint();
     this.dispatchEvent(
       new CustomEvent("datefocus", { detail: { date, state: this.getDateState(date) }, bubbles: true }),
     );
   }
 
   /** @param {KeyboardEvent} event */
-  _onKeyDown(event) {
+  #onKeyDown(event) {
     const target = event.target;
     if (!(target instanceof HTMLTableCellElement) || !target.matches(".dp-day[data-date]")) return;
     const date = target.dataset.date || this.focusedDate;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      this._activate(date, "user");
+      this.#activate(date, "user");
       return;
     }
     // Movement primitives live in CalendarModel; the DOM only syncs render/focus.
-    const anchorFocused = this._model.focused;
-    const anchorDisplay = this._model.display;
-    this._model.firstDay = this.firstDay;
+    const anchorFocused = this.#model.focused;
+    const anchorDisplay = this.#model.display;
+    this.#model.firstDay = this.firstDay;
     let recognized = true;
     let next = "";
     try {
-      this._model.setFocused(date, { follow: false });
-      if (event.key === "ArrowLeft") this._model.moveFocusDays(-1);
-      else if (event.key === "ArrowRight") this._model.moveFocusDays(1);
-      else if (event.key === "ArrowUp") this._model.moveFocusDays(-7);
-      else if (event.key === "ArrowDown") this._model.moveFocusDays(7);
-      else if (event.key === "Home") this._model.focusWeekStart();
-      else if (event.key === "End") this._model.focusWeekEnd();
+      this.#model.setFocused(date, { follow: false });
+      if (event.key === "ArrowLeft") this.#model.moveFocusDays(-1);
+      else if (event.key === "ArrowRight") this.#model.moveFocusDays(1);
+      else if (event.key === "ArrowUp") this.#model.moveFocusDays(-7);
+      else if (event.key === "ArrowDown") this.#model.moveFocusDays(7);
+      else if (event.key === "Home") this.#model.focusWeekStart();
+      else if (event.key === "End") this.#model.focusWeekEnd();
       else if (event.key === "PageUp")
-        event.shiftKey ? this._model.moveFocusYears(-1) : this._model.moveFocusMonths(-1);
+        event.shiftKey ? this.#model.moveFocusYears(-1) : this.#model.moveFocusMonths(-1);
       else if (event.key === "PageDown")
-        event.shiftKey ? this._model.moveFocusYears(1) : this._model.moveFocusMonths(1);
+        event.shiftKey ? this.#model.moveFocusYears(1) : this.#model.moveFocusMonths(1);
       else recognized = false;
-      next = this._model.focused;
+      next = this.#model.focused;
     } catch {
       // At a canonical edge (0001-01-01 / 9999-12-31) the move target does not
       // exist: stay put instead of throwing past preventDefault().
       next = date;
     }
     // Restore the pre-navigation state; focusDate() decides follow/render.
-    this._model.focused = anchorFocused;
-    this._model.display = anchorDisplay;
+    this.#model.focused = anchorFocused;
+    this.#model.display = anchorDisplay;
     if (!recognized) return;
     event.preventDefault();
-    if (next) this.focusDate(this._clamp(next));
+    if (next) this.focusDate(this.#clamp(next));
   }
 
   /**
@@ -912,18 +908,18 @@ export class DateCalendarElement extends HTMLElement {
    * @public @param {boolean} [load]
    */
   render(load = true) {
-    if (!this._connected) return;
-    const dom = this._dom || this._build();
-    this._renderHeader(dom);
-    this._renderGrid(dom);
-    this._paint();
+    if (!this.#connected) return;
+    const dom = this.#dom || this.#build();
+    this.#renderHeader(dom);
+    this.#renderGrid(dom);
+    this.#paint();
     dom.heading.textContent = formatMonthYear(`${this.display}-15`, this.locale);
-    if (load) void this._loadDisplay(this.display);
+    if (load) void this.#loadDisplay(this.display);
   }
 
   /** Build the stable skeleton, once. */
-  _build() {
-    const id = this._id;
+  #build() {
+    const id = this.#id;
     const heading = document.createElement("h2");
     heading.id = `${id}-heading`;
     heading.className = "dp-calendar-heading dp-visually-hidden";
@@ -938,7 +934,7 @@ export class DateCalendarElement extends HTMLElement {
     this.replaceChildren(heading, root);
     const [monthLabel, yearLabel] = root.querySelectorAll("label");
     const [prev, next] = root.querySelectorAll("button");
-    this._dom = {
+    this.#dom = {
       heading,
       header: /** @type {HTMLElement} */ (root.querySelector(".dp-calendar-header")),
       monthLabel,
@@ -950,11 +946,11 @@ export class DateCalendarElement extends HTMLElement {
       head: /** @type {HTMLElement} */ (root.querySelector("thead")),
       body: /** @type {HTMLElement} */ (root.querySelector("tbody")),
     };
-    return this._dom;
+    return this.#dom;
   }
 
-  /** @param {NonNullable<DateCalendarElement["_dom"]>} dom */
-  _renderHeader(dom) {
+  /** @param {import("./day-view.js").CalendarDom} dom */
+  #renderHeader(dom) {
     const locale = this.locale;
     const messages = this.messages;
     const display = this.display;
@@ -1008,7 +1004,7 @@ export class DateCalendarElement extends HTMLElement {
       [dom.prev, -1],
       [dom.next, 1],
     ])) {
-      if (this._canStepMonth(amount)) button.removeAttribute("aria-disabled");
+      if (this.#canStepMonth(amount)) button.removeAttribute("aria-disabled");
       else button.setAttribute("aria-disabled", "true");
     }
   }
@@ -1018,9 +1014,9 @@ export class DateCalendarElement extends HTMLElement {
    * shows other dates (a month change): a cell keeps its date for life, so a
    * keyboard move to another month focuses a new cell and is announced. Then
    * every visible day's state is resolved once and `renderDay` decorates it.
-   * @param {NonNullable<DateCalendarElement["_dom"]>} dom
+   * @param {import("./day-view.js").CalendarDom} dom
    */
-  _renderGrid(dom) {
+  #renderGrid(dom) {
     const locale = this.locale;
     const showWeeks = this.showWeekNumbers && this.firstDay === 1;
     const weekdayShort = weekdayNames(locale, this.firstDay, "short");
@@ -1037,12 +1033,12 @@ export class DateCalendarElement extends HTMLElement {
     const head = `<tr>${weekHeader}${dayHeaders}</tr>`;
     if (dom.head.innerHTML !== head) dom.head.innerHTML = head;
 
-    const weeks = this._weeks();
+    const weeks = this.#weeks();
     const gridKey = `${weeks[0]?.[0]}/${weeks.length}/${showWeeks}`;
-    if (gridKey !== this._gridKey) {
+    if (gridKey !== this.#gridKey) {
       const active = this.ownerDocument.activeElement;
       const dayFocused = active instanceof HTMLElement && dom.body.contains(active);
-      this._gridKey = gridKey;
+      this.#gridKey = gridKey;
       dom.body.innerHTML = weeks
         .map((week) => {
           const weekNumber = showWeeks
@@ -1058,21 +1054,21 @@ export class DateCalendarElement extends HTMLElement {
         })
         .join("");
       // The focused cell was replaced: move focus to the keyboard target.
-      if (dayFocused) this._queueFocus(() => this.focusGrid());
+      if (dayFocused) this.#queueFocus(() => this.focusGrid());
     }
 
     const min = this.min;
     const max = this.max;
-    this._renderedStates.clear();
+    this.#renderedStates.clear();
     for (const cell of dom.body.querySelectorAll(".dp-day[data-date]")) {
       if (!(cell instanceof HTMLElement)) continue;
       const date = cell.dataset.date || "";
-      const state = this._resolveDateState(date, min, max);
-      this._renderedStates.set(date, state);
+      const state = this.#resolveDateState(date, min, max);
+      this.#renderedStates.set(date, state);
       const extra = cell.querySelector(".dp-day-extra");
       if (!(extra instanceof HTMLElement)) continue;
       extra.replaceChildren();
-      const content = this._renderDay?.(date, state);
+      const content = this.#renderDay?.(date, state);
       if (content instanceof Node) extra.append(content);
       else if (content !== undefined && content !== null) extra.textContent = String(content);
     }
@@ -1083,8 +1079,8 @@ export class DateCalendarElement extends HTMLElement {
    * value, focus, band and state updates; it reuses the states resolved by the
    * last render.
    */
-  _paint() {
-    const body = this._dom?.body;
+  #paint() {
+    const body = this.#dom?.body;
     if (!body) return;
     /** @type {import("./day-view.js").DayContext} */
     const context = {
@@ -1092,14 +1088,14 @@ export class DateCalendarElement extends HTMLElement {
       value: this.value,
       focused: this.focusedDate,
       today: todayISO(),
-      range: this._highlightedRange,
+      range: this.#highlightedRange,
       preview: this.hasAttribute("data-range-preview"),
       locale: this.locale,
       messages: this.messages,
     };
     for (const cell of body.querySelectorAll(".dp-day[data-date]")) {
       const date = cell.getAttribute("data-date") || "";
-      const view = dayView(date, this._renderedStates.get(date) || {}, context);
+      const view = dayView(date, this.#renderedStates.get(date) || {}, context);
       for (const [name, value] of Object.entries(view)) {
         if (value === null) cell.removeAttribute(name);
         else if (cell.getAttribute(name) !== value) cell.setAttribute(name, value);
