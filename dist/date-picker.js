@@ -1600,9 +1600,9 @@
       const generation = ++this._activationGeneration;
       const signal = session?.signal;
       const isCurrent = () => generation === this._activationGeneration && signal != null && !signal.aborted;
+      const outcome = hostIntent ?? { id: 0 };
       const tagged = (event) => {
-        if (hostIntent !== undefined)
-          activationIntents.set(event, hostIntent);
+        activationIntents.set(event, outcome);
         return event;
       };
       const confirmed = await this.ensureDate(date);
@@ -1618,20 +1618,22 @@
         bubbles: true,
         cancelable: true
       })));
-      if (!accepted || !isCurrent())
+      if (!accepted || !isCurrent()) {
+        outcome.rejected = true;
         return false;
+      }
       if (this.selection === "single") {
         const previousValue = this._model.value;
         this._model.setValue(date);
         this._reflect("value", date);
-        this.dispatchEvent(new CustomEvent("datechange", { detail: { value: date }, bubbles: true }));
-        this.dispatchEvent(new Event("change", { bubbles: true }));
         if (this._connected) {
           if (monthKey(date) === this.display)
             this._moveSelectionDom(previousValue, date);
           else
             this.render();
         }
+        this.dispatchEvent(new CustomEvent("datechange", { detail: { value: date }, bubbles: true }));
+        this.dispatchEvent(new Event("change", { bubbles: true }));
       } else if (this._connected) {
         if (monthKey(date) !== this.display)
           this.render();
@@ -2253,6 +2255,7 @@
       this._dirty = false;
       this._commitId = 0;
       this._validityMessage = "";
+      this._ariaInvalidOwned = false;
       this._session = createSession();
       this._originalName = input.getAttribute("name") || "";
       this._attributeObserver = null;
@@ -2418,6 +2421,7 @@
     }
     setValidity(message = "", options = {}) {
       this._validityMessage = message || "";
+      this._ariaInvalidOwned = Boolean(message && options.announce);
       setInputValidity(this.input, message, options);
     }
     async commit(options = {}) {
@@ -2425,6 +2429,8 @@
       const commitId = ++this._commitId;
       const session = this._session;
       if (session.signal.aborted)
+        return { status: "stale", commitId };
+      if (input.matches(":disabled"))
         return { status: "stale", commitId };
       const text = input.value.trim();
       if (!text) {
@@ -2443,7 +2449,7 @@
         if (session.signal.aborted || commitId !== this._commitId) {
           return { status: "stale", commitId };
         }
-        if (options.user && !isEditable(input)) {
+        if (input.matches(":disabled") || options.user && !isEditable(input)) {
           return { status: "stale", commitId };
         }
         if (!result?.ok) {
@@ -2484,8 +2490,11 @@
       this._attributeObserver = null;
       if (this._validityMessage && this.input.validationMessage === this._validityMessage) {
         this.setValidity("");
+      } else if (this._ariaInvalidOwned) {
+        this.input.removeAttribute("aria-invalid");
       }
       this._validityMessage = "";
+      this._ariaInvalidOwned = false;
       if (this._generatedMaxLength !== null)
         this.input.removeAttribute("maxlength");
       this._generatedMaxLength = null;
@@ -2791,10 +2800,14 @@
       const input = field.input;
       const original = this._fields?.includes(field) ? this._rangeOriginalDescribedBy[this._fields?.indexOf(field) ?? 0] || "" : this._originalDescribedBy;
       field.teardown();
-      if (this._generatedPlaceholders.has(input))
+      if (this._generatedPlaceholders.has(input)) {
         input.removeAttribute("placeholder");
-      if (this._generatedInputModes.has(input))
+        this._generatedPlaceholders.delete(input);
+      }
+      if (this._generatedInputModes.has(input)) {
         input.removeAttribute("inputmode");
+        this._generatedInputModes.delete(input);
+      }
       if (original)
         input.setAttribute("aria-describedby", original);
       else
@@ -3204,10 +3217,13 @@
         if (!isDate(date))
           return;
         const intent = activationIntents.get(custom);
+        const epoch = this._activationId;
         queueMicrotask(() => {
           if (signal.aborted || custom.defaultPrevented)
             return;
-          if (intent && intent.id !== this._activationId)
+          if (intent?.rejected)
+            return;
+          if (intent?.host ? intent.id !== this._activationId : epoch !== this._activationId)
             return;
           if (!this._input || !isEditable(this._input))
             return;
@@ -3268,7 +3284,7 @@
           if (signal.aborted || custom.defaultPrevented || !this._range)
             return;
           const intent = activationIntents.get(custom);
-          if (intent === undefined || intent.id !== this._activationId)
+          if (!intent?.host || intent.rejected || intent.id !== this._activationId)
             return;
           const editable = (bound) => this._boundEditable(bound);
           const result = this._range.activate(date, editable);
@@ -3392,7 +3408,7 @@
     _attachIntent(date) {
       if (!this._calendar)
         return;
-      this._calendar._attachHostIntent(date, { id: ++this._activationId });
+      this._calendar._attachHostIntent(date, { id: ++this._activationId, host: true });
     }
     _supersedeActivations() {
       this._activationId++;
@@ -3809,6 +3825,22 @@
       }
       this.validate();
     }
+    async _validateRangeBound(session, field, index) {
+      const result = await field.commit({ moveDisplay: false });
+      if (!session || session.signal.aborted)
+        return false;
+      if (!field.isCommitCurrent(result.commitId))
+        return true;
+      if (field.input.matches(":disabled"))
+        return true;
+      if (result.status === "invalid")
+        this._orderTags.delete(index);
+      if (result.status === "ok" || result.status === "clear") {
+        const which = index === 1 ? "end" : "start";
+        this._setBound(which, result.value || "", { format: result.status === "ok" });
+      }
+      return true;
+    }
     _restoreRangeBound(which) {
       if (!this._fields || !this._range || !which)
         return;
@@ -3820,7 +3852,7 @@
         this._calendar.display = monthKey(target);
         this._calendar.focusedDate = target;
       }
-      this.validate();
+      this._validateRangeBound(this._session, this._fields[index], index);
     }
     _restoreRangeDefault() {
       if (!this._fields)
@@ -3879,19 +3911,8 @@
         if (!fields)
           return true;
         for (const [index, field] of fields.entries()) {
-          const result = await field.commit({ moveDisplay: false });
-          if (!session || session.signal.aborted) {
+          if (!await this._validateRangeBound(session, field, index)) {
             return fields.every((field) => field.input.checkValidity());
-          }
-          if (!field.isCommitCurrent(result.commitId))
-            continue;
-          if (field.input.matches(":disabled"))
-            continue;
-          if (result.status === "invalid")
-            this._orderTags.delete(index);
-          if (result.status === "ok" || result.status === "clear") {
-            const which = index === 1 ? "end" : "start";
-            this._setBound(which, result.value || "", { format: result.status === "ok" });
           }
         }
         this._revalidateRange("start");

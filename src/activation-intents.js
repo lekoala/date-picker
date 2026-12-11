@@ -1,6 +1,12 @@
 /**
- * Host activation intent carried by calendar activation events.
- * @typedef {{id: number}} PickIntent
+ * Activation outcome carried by calendar activation events. `id` is the
+ * host's generation for host-owned intents (`host: true`); programmatic
+ * activations carry a synthetic `id: 0` outcome. The calendar marks the
+ * outcome `rejected` when its own generation supersedes the activation
+ * (e.g. a `dateactivate` listener assigned `value`), and the picker reads
+ * that verdict in its deferred commit — a superseded activation emits no
+ * commit event.
+ * @typedef {{id: number, host?: boolean, rejected?: boolean}} PickIntent
  */
 
 /**

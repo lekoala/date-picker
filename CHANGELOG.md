@@ -14,6 +14,11 @@
 - `linkDateRange` adopts author bounds changed after linking instead of overwriting them, and cleanup no longer clobbers an author change made since the last sync.
 - A resolved but malformed source payload (non-object, or a non-object `dates` member) fails closed like a failed load instead of authorizing dates; entries keyed by invalid dates are skipped during normalization.
 - `dates.daysInMonth` rejects out-of-range components with a `RangeError` instead of answering silently.
+- A non-user validation (`validate()` or the automatic revalidation after a source load) that settles after its field was disabled no longer clears the hidden ISO or writes validity: `DateFieldController.commit()` now refuses all effects on a disabled field itself, instead of leaving them written for the coordinator to disown.
+- `<date-calendar>` paints the new selection before dispatching `datechange`/`change`, so a value assigned by a listener during those events is the final painted selection instead of being overpainted by the activation.
+- An activation superseded during `dateactivate` dispatch (a listener assigned a newer `value`) now propagates its rejection to the picker's deferred commit: no canonical write and no `input`/`change`/`valuechange` events are emitted for the superseded date.
+- Teardown removes the component-owned `aria-invalid` marker even when the application already cleared the custom validity message itself; generated `placeholder`/`inputmode` ownership markers are dropped at disconnect so authored values set while detached survive a reconnect.
+- Resetting one range bound's form now validates only that bound: an uncommitted draft in the other bound stays a draft instead of being committed by the blanket `validate()`.
 
 ### Changed
 

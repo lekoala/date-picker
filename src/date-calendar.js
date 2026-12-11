@@ -903,9 +903,13 @@ export class DateCalendarElement extends HTMLElement {
     const generation = ++this._activationGeneration;
     const signal = session?.signal;
     const isCurrent = () => generation === this._activationGeneration && signal != null && !signal.aborted;
+    // Every activation carries an outcome object the host can consult after
+    // dispatch: host intents keep their identity, programmatic activations
+    // get a synthetic one the calendar can mark rejected.
+    const outcome = hostIntent ?? { id: 0 };
     /** @param {Event} event */
     const tagged = (event) => {
-      if (hostIntent !== undefined) activationIntents.set(event, hostIntent);
+      activationIntents.set(event, outcome);
       return event;
     };
     // Guarantee remote state before deciding: a date clicked before the
@@ -928,18 +932,25 @@ export class DateCalendarElement extends HTMLElement {
       ),
     );
     // A dateactivate listener may have assigned `value` synchronously: that
-    // newer intention wins over this commit, so check again after dispatch.
-    if (!accepted || !isCurrent()) return false;
+    // newer intention wins over this commit, so check again after dispatch
+    // and propagate the rejection to the deferred host commit.
+    if (!accepted || !isCurrent()) {
+      outcome.rejected = true;
+      return false;
+    }
     if (this.selection === "single") {
       const previousValue = this._model.value;
       this._model.setValue(date);
       this._reflect("value", date);
-      this.dispatchEvent(new CustomEvent("datechange", { detail: { value: date }, bubbles: true }));
-      this.dispatchEvent(new Event("change", { bubbles: true }));
+      // Projection before notification: paint first, then dispatch, so a
+      // listener assigning a newer value renders last and no stale paint
+      // from this activation can follow it.
       if (this._connected) {
         if (monthKey(date) === this.display) this._moveSelectionDom(previousValue, date);
         else this.render();
       }
+      this.dispatchEvent(new CustomEvent("datechange", { detail: { value: date }, bubbles: true }));
+      this.dispatchEvent(new Event("change", { bubbles: true }));
     } else if (this._connected) {
       // selection="none": keep activation observable without touching value.
       if (monthKey(date) !== this.display) this.render();

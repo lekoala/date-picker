@@ -63,6 +63,8 @@ export class DateFieldController {
     this._commitId = 0;
     /** Validity message this controller itself last set (teardown clears only its own). */
     this._validityMessage = "";
+    /** Whether this controller's last validity write also set `aria-invalid`. */
+    this._ariaInvalidOwned = false;
     /** Lifetime token: torn down with the field, so no commit can start or resume. */
     this._session = createSession();
     this._originalName = input.getAttribute("name") || "";
@@ -317,6 +319,7 @@ export class DateFieldController {
   /** @param {string} [message] @param {{announce?: boolean}} [options] */
   setValidity(message = "", options = {}) {
     this._validityMessage = message || "";
+    this._ariaInvalidOwned = Boolean(message && options.announce);
     setInputValidity(this.input, message, options);
   }
 
@@ -340,6 +343,10 @@ export class DateFieldController {
     // controller's only session: teardown aborts it for good.
     const session = this._session;
     if (session.signal.aborted) return { status: "stale", commitId };
+    // A disabled field is barred from validation natively: no commit origin
+    // (typed, forced validate(), dateloadend revalidation) may touch the
+    // hidden field or validity while it is disabled.
+    if (input.matches(":disabled")) return { status: "stale", commitId };
     const text = input.value.trim();
     if (!text) {
       this.setValidity("");
@@ -359,10 +366,13 @@ export class DateFieldController {
       if (session.signal.aborted || commitId !== this._commitId) {
         return { status: "stale", commitId };
       }
-      // Authorization is read at apply time (§11.2, third question): a user
-      // commit that settles after the field became disabled/readonly must
-      // not write validity or the hidden field at all.
-      if (options.user && !isEditable(input)) {
+      // Authorization is read at apply time (§11.2, third question), before
+      // any effect — for every origin, not only user commits: a validation
+      // that settles after the field became disabled must not clear the
+      // hidden field or write validity that the coordinator would refuse
+      // only afterwards. User commits additionally require editability
+      // (readonly included); forced validation keeps applying on readonly.
+      if (input.matches(":disabled") || (options.user && !isEditable(input))) {
         return { status: "stale", commitId };
       }
       if (!result?.ok) {
@@ -416,11 +426,16 @@ export class DateFieldController {
     this._attributeObserver?.disconnect();
     this._attributeObserver = null;
     // Native fallback: clear only the validity gate this controller set; an
-    // author-set custom validity (different message) survives teardown.
+    // author-set custom validity (different message) survives teardown. The
+    // aria-invalid marker is component-owned independently: remove it even
+    // when the application already cleared the message itself.
     if (this._validityMessage && this.input.validationMessage === this._validityMessage) {
       this.setValidity("");
+    } else if (this._ariaInvalidOwned) {
+      this.input.removeAttribute("aria-invalid");
     }
     this._validityMessage = "";
+    this._ariaInvalidOwned = false;
     if (this._generatedMaxLength !== null) this.input.removeAttribute("maxlength");
     this._generatedMaxLength = null;
     // Restore the current submission name. When a hidden field exists it is

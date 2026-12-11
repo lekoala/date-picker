@@ -313,6 +313,46 @@ test.describe("form lifecycle and ownership", () => {
     expect(state.name).toBeNull();
   });
 
+  test("generated placeholder/inputmode markers do not outlive a disconnect", async ({ page }) => {
+    const state = await page.evaluate(() => {
+      const picker = document.createElement("date-picker");
+      picker.locale = "en-CA";
+      const input = document.createElement("input");
+      picker.append(input);
+      document.body.append(picker);
+      const generated = {
+        placeholder: input.getAttribute("placeholder"),
+        inputmode: input.getAttribute("inputmode"),
+      };
+      picker.remove();
+      const afterFirst = {
+        placeholder: input.getAttribute("placeholder"),
+        inputmode: input.getAttribute("inputmode"),
+      };
+      input.placeholder = "Authored hint";
+      input.setAttribute("inputmode", "text");
+      document.body.append(picker);
+      const afterReconnect = {
+        placeholder: input.getAttribute("placeholder"),
+        inputmode: input.getAttribute("inputmode"),
+      };
+      picker.remove();
+      return {
+        generated,
+        afterFirst,
+        afterReconnect,
+        afterSecond: {
+          placeholder: input.getAttribute("placeholder"),
+          inputmode: input.getAttribute("inputmode"),
+        },
+      };
+    });
+    expect(state.generated.placeholder).not.toBeNull();
+    expect(state.afterFirst).toEqual({ placeholder: null, inputmode: null });
+    expect(state.afterReconnect).toEqual({ placeholder: "Authored hint", inputmode: "text" });
+    expect(state.afterSecond).toEqual({ placeholder: "Authored hint", inputmode: "text" });
+  });
+
   test("calendar selection keeps the submitted value visible during input/change", async ({ page }) => {
     const seen = await page.evaluate(async () => {
       const input = /** @type {HTMLInputElement} */ (document.getElementById("reset-date"));

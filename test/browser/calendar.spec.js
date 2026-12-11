@@ -1259,6 +1259,40 @@ test("a resolved garbage source payload fails closed like a failed load", async 
   expect(result.errors).toBeGreaterThan(0);
 });
 
+test("a value assigned by a datechange listener is the final painted selection", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.display = "2026-09";
+    calendar.value = "2026-09-10";
+    document.body.append(calendar);
+    let paintedDuringEvent = null;
+    calendar.addEventListener(
+      "datechange",
+      () => {
+        // Projection-before-notification: the activated day is already painted.
+        paintedDuringEvent = calendar.querySelector(".dp-day[data-selected]")?.getAttribute("data-date");
+        calendar.value = "2026-09-20";
+      },
+      { once: true },
+    );
+    const accepted = await calendar.activateDate("2026-09-12");
+    const state = {
+      accepted,
+      paintedDuringEvent,
+      value: calendar.value,
+      selected: calendar.querySelector(".dp-day[data-selected]")?.getAttribute("data-date"),
+      ariaSelected: calendar.querySelector('.dp-day[aria-selected="true"]')?.getAttribute("data-date"),
+    };
+    calendar.remove();
+    return state;
+  });
+  expect(result.accepted).toBe(true);
+  expect(result.paintedDuringEvent).toBe("2026-09-12");
+  expect(result.value).toBe("2026-09-20");
+  expect(result.selected).toBe("2026-09-20");
+  expect(result.ariaSelected).toBe("2026-09-20");
+});
+
 test("ensureDate on a disconnected calendar fails closed instead of loading untied", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const calendar = document.createElement("date-calendar");

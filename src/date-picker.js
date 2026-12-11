@@ -21,9 +21,6 @@ const SINGLE_DATE_INPUT_SELECTOR =
 
 let uid = 0;
 
-/** A grid activation intent: the generation at interaction time.
- * @typedef {{id: number}} PickIntent */
-
 export class DatePickerElement extends HTMLElement {
   static observedAttributes = [
     "value",
@@ -336,8 +333,14 @@ export class DatePickerElement extends HTMLElement {
     field.teardown();
     // Attributes the enhancement generated must not outlive it; authored
     // placeholder/inputmode stay untouched.
-    if (this._generatedPlaceholders.has(input)) input.removeAttribute("placeholder");
-    if (this._generatedInputModes.has(input)) input.removeAttribute("inputmode");
+    if (this._generatedPlaceholders.has(input)) {
+      input.removeAttribute("placeholder");
+      this._generatedPlaceholders.delete(input);
+    }
+    if (this._generatedInputModes.has(input)) {
+      input.removeAttribute("inputmode");
+      this._generatedInputModes.delete(input);
+    }
     if (original) input.setAttribute("aria-describedby", original);
     else input.removeAttribute("aria-describedby");
     input.removeAttribute("role");
@@ -854,14 +857,22 @@ export class DatePickerElement extends HTMLElement {
         const date = custom.detail?.date;
         if (!isDate(date)) return;
         const intent = activationIntents.get(custom);
+        // Programmatic activations carry no host generation: capture the
+        // current epoch so a picker.value assignment by a later listener in
+        // this same dispatch still supersedes the deferred commit.
+        const epoch = this._activationId;
         // The app listener on <date-picker> runs after this during bubbling;
         // defer the commit so preventDefault() is actually respected.
         queueMicrotask(() => {
           if (signal.aborted || custom.defaultPrevented) return;
+          // The calendar rejected this activation (a listener assigned a
+          // newer value during dispatch): propagate the rejection.
+          if (intent?.rejected) return;
           // A grid pick that resolves after the popup closed, after a newer pick
           // or after a programmatic value must not overwrite it. A programmatic
-          // calendar.activateDate() carries no intent and still commits.
-          if (intent && intent.id !== this._activationId) return;
+          // calendar.activateDate() carries no host intent and still commits,
+          // unless the picker epoch moved in the meantime.
+          if (intent?.host ? intent.id !== this._activationId : epoch !== this._activationId) return;
           if (!this._input || !isEditable(this._input)) return;
           this._field?.dirty();
           this._setValue(date, { emit: true, format: true });
@@ -942,8 +953,11 @@ export class DatePickerElement extends HTMLElement {
           if (signal.aborted || custom.defaultPrevented || !this._range) return;
           const intent = activationIntents.get(custom);
           // A response is dropped when the active endpoint changed, the popup
-          // closed or a newer activation superseded this one.
-          if (intent === undefined || intent.id !== this._activationId) return;
+          // closed, a newer activation superseded this one, or the calendar
+          // rejected it (a listener assigned a newer value during dispatch).
+          // Range commits require a host intent: programmatic activations
+          // never drive the shared surface.
+          if (!intent?.host || intent.rejected || intent.id !== this._activationId) return;
           const editable = (/** @type {"start" | "end"} */ bound) => this._boundEditable(bound);
           // Click and keyboard share this one machine.
           const result = this._range.activate(date, editable);
@@ -1111,7 +1125,7 @@ export class DatePickerElement extends HTMLElement {
    */
   _attachIntent(date) {
     if (!this._calendar) return;
-    this._calendar._attachHostIntent(date, { id: ++this._activationId });
+    this._calendar._attachHostIntent(date, { id: ++this._activationId, host: true });
   }
 
   /**
@@ -1645,6 +1659,33 @@ export class DatePickerElement extends HTMLElement {
     void this.validate();
   }
 
+  /**
+   * Commit-and-apply one range bound for validation, under the session the
+   * caller captured. Returns `false` when that session died: the caller then
+   * reports authored validity and stops instead of writing through a rebuilt
+   * instance. Cross-bound order is recomputed by `_setBound` on apply; an
+   * invalid result only drops this bound's stale order tag.
+   * @param {{signal: AbortSignal} | null} session
+   * @param {DateFieldController} field
+   * @param {number} index
+   * @returns {Promise<boolean>}
+   */
+  async _validateRangeBound(session, field, index) {
+    const result = await field.commit({ moveDisplay: false });
+    if (!session || session.signal.aborted) return false;
+    if (!field.isCommitCurrent(result.commitId)) return true;
+    // Same authorization as the single path: validation never applies a
+    // value to a field disabled while the commit was in flight.
+    if (field.input.matches(":disabled")) return true;
+    // A parse/source error replaced the order error, which no longer owns it.
+    if (result.status === "invalid") this._orderTags.delete(index);
+    if (result.status === "ok" || result.status === "clear") {
+      const which = index === 1 ? "end" : "start";
+      this._setBound(which, result.value || "", { format: result.status === "ok" });
+    }
+    return true;
+  }
+
   /** Restore one bound from its own default (its form alone was reset). @param {"" | "start" | "end"} which */
   _restoreRangeBound(which) {
     if (!this._fields || !this._range || !which) return;
@@ -1656,7 +1697,9 @@ export class DatePickerElement extends HTMLElement {
       this._calendar.display = monthKey(target);
       this._calendar.focusedDate = target;
     }
-    void this.validate();
+    // Validate only the restored bound: the other bound's draft stays a
+    // draft (its canonical pair was already recomputed by _setBound above).
+    void this._validateRangeBound(this._session, this._fields[index], index);
   }
 
   _restoreRangeDefault() {
@@ -1727,21 +1770,10 @@ export class DatePickerElement extends HTMLElement {
       // field controller, hidden ISO, range model and events stay coherent.
       // Empty text flows through commit()'s "clear" outcome, not an early exit.
       for (const [index, field] of fields.entries()) {
-        const result = await field.commit({ moveDisplay: false });
         // A dead session owns nothing: report authored validity and stop,
         // instead of revalidating (and writing) the rebuilt instance.
-        if (!session || session.signal.aborted) {
+        if (!(await this._validateRangeBound(session, field, index))) {
           return fields.every((field) => field.input.checkValidity());
-        }
-        if (!field.isCommitCurrent(result.commitId)) continue;
-        // Same authorization as the single path: validation never applies a
-        // value to a field disabled while the commit was in flight.
-        if (field.input.matches(":disabled")) continue;
-        // A parse/source error replaced the order error, which no longer owns it.
-        if (result.status === "invalid") this._orderTags.delete(index);
-        if (result.status === "ok" || result.status === "clear") {
-          const which = index === 1 ? "end" : "start";
-          this._setBound(which, result.value || "", { format: result.status === "ok" });
         }
       }
       this._revalidateRange("start");
