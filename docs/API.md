@@ -171,7 +171,7 @@ Markup:
 </date-picker>
 ```
 
-The direct child text input is required. On enhancement its original `name` moves to an internal hidden input that submits the canonical ISO value. Dynamic `name`/`form`/`disabled` changes are synchronized by a `MutationObserver`; code that reads `FormData` in the same task as such a mutation must wait for the next microtask. Removing `name` from the visible enhanced input does not unregister the canonical field because that input no longer owns the submitted name; disable the field to omit it from submission.
+The direct child text input is required. On enhancement its original `name` moves to an internal hidden input that submits the canonical ISO value. Dynamic `name`/`form`/`disabled` changes are synchronized by a `MutationObserver`; code that reads `FormData` in the same task as such a mutation must wait for the next microtask. While enhanced, the visible input normally carries no `name` at all, so only a present `name` attribute on it is an explicit instruction: assigning a non-empty name renames the submission field, and assigning an empty name (`input.name = ""`) removes the submission name while keeping the canonical value. Teardown restores the current submission name to the visible input, including a deliberately cleared one.
 
 ### Attributes / properties
 
@@ -253,7 +253,7 @@ picker.hide();
 await picker.validate();
 ```
 
-When disconnected or running without Popover support, `validate()` cannot run source availability checks and returns the current native validity of the authored date/time inputs.
+When disconnected or running without Popover support, `validate()` cannot run source availability checks and returns the current native validity of the authored date/time inputs. Authorization is read when a commit applies: a commit started by typing (`blur`/`change`) is dropped if the field became disabled or readonly while it was in flight, while explicit `validate()` still applies on a readonly field but never commits onto a field disabled in the meantime.
 
 ### Events
 
@@ -359,6 +359,8 @@ const cleanup = linkDateRange(startPicker, endPicker);
 ```
 
 Keeps effective start/end bounds synchronized and revalidates both inputs. Returns an idempotent-style cleanup function (call once to detach the relationship).
+
+Constraint ownership: author-assigned `min`/`max` are the base bounds and the link only writes the induced bounds on top of them. Changing an author bound after linking (to any value other than the one the link last applied) adopts it as the new base on the next sync, and cleanup only restores a bound the link still owns — an author change made since the last sync is never overwritten.
 
 ## `normalizeRange` and `rangePosition`
 

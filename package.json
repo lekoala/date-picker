@@ -165,7 +165,6 @@
     "@biomejs/biome": "2.5.15",
     "@lekoala/calendar": "0.2.0",
     "@playwright/test": "1.64.0",
-    "temporal-polyfill": "^1.0.5",
     "typescript": "7.0.2"
   },
   "dependencies": {

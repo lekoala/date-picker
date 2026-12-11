@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Submission name authority: assigning an empty `name` to an enhanced visible input (`input.name = ""`) now removes the hidden field's name instead of leaving the old name submitting; teardown restores the current (possibly cleared) submission name and clears generated custom validity, `placeholder` and `inputmode`, returning the input to native fallback.
+- A typed commit that settles after its field was disabled or made readonly is dropped instead of changing the canonical value; `validate()` still applies on readonly fields but never onto a field disabled while in flight (including the automatic revalidation after a source load).
+- Form reset in range mode now follows each bound's own form: when only one bound's form resets, only that bound restores its default; a cancelled reset restores nothing, and pending commits on affected fields are invalidated immediately.
+- Clicking an outside-month day on a standalone `<date-calendar>` now renders the navigated month coherently (heading, display, selection and the single roving tab stop agree), including when the activation is cancelled.
+- A pending calendar activation can no longer overwrite a newer programmatic `value`: assignments (including same-value ones and `dateactivate` listeners assigning synchronously) supersede it through an activation generation.
+- Arrow/Page keys at the canonical edges (`0001-01-01`, `9999-12-31`) are consumed without throwing, and a clamped `display` set by attribute is reflected back to the attribute.
+- The Intl date adapter now pads years below 1000 to four digits in the locale's digits, so every canonical year round-trips through `format`/`parse`; the parser still requires a four-digit year.
+- `linkDateRange` adopts author bounds changed after linking instead of overwriting them, and cleanup no longer clobbers an author change made since the last sync.
+- A resolved but malformed source payload (non-object, or a non-object `dates` member) fails closed like a failed load instead of authorizing dates; entries keyed by invalid dates are skipped during normalization.
+- `dates.daysInMonth` rejects out-of-range components with a `RangeError` instead of answering silently.
+
+### Changed
+
+- `DateRangeController` gains `setBound`/`setPair`/`displayableRange` as its single write/projection surface; the picker delegates to them instead of writing range state directly.
+- Distribution hygiene: generated declarations no longer ship the orphaned `session.d.ts`, the unreachable `dateParts` export is removed, and the unused `temporal-polyfill` dev dependency is dropped (the demo calendar bundle carries its own).
+- The CSS minifier is now string-aware (quoted `content`/`url()` values survive verbatim), and the manifest/type generators fail loudly when their expected source shapes stop matching.
+
 ## 0.6.4 — 2026-11-27
 
 ### Fixed

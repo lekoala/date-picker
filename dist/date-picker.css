@@ -167,7 +167,7 @@ html[dir="rtl"] .dp-month-select.dp-skin {
 
 .dp-day:hover:not([data-disabled="true"]):not([data-selected="true"]):not([data-range-start="true"]):not(
   [data-range-end="true"]
-) {
+):not([data-in-range="true"]) {
   background: var(--dp-hover);
 }
 

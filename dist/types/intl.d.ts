@@ -47,10 +47,4 @@ export declare function createDateAdapter(locale?: string): {
     /** @param {string} text @returns {string} */
     parse(text: string): string;
 };
-/** @param {string} value */
-export declare function dateParts(value: string): {
-    year: number;
-    month: number;
-    day: number;
-} | null;
 //# sourceMappingURL=intl.d.ts.map

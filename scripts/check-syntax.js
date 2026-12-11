@@ -6,17 +6,21 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 const transpiler = new Bun.Transpiler({ loader: "js" });
-const files = readdirSync("src", { recursive: true })
-  .map(String)
-  .filter((file) => file.endsWith(".js"))
+const files = ["src", "scripts"]
+  .flatMap((dir) =>
+    readdirSync(dir, { recursive: true })
+      .map(String)
+      .filter((file) => file.endsWith(".js"))
+      .map((file) => `${dir}/${file}`),
+  )
   .sort();
 let failed = false;
 for (const file of files) {
   try {
-    transpiler.scan(readFileSync(`src/${file}`, "utf8"));
+    transpiler.scan(readFileSync(file, "utf8"));
   } catch (error) {
     failed = true;
-    console.error(`src/${file}: ${error instanceof Error ? error.message : error}`);
+    console.error(`${file}: ${error instanceof Error ? error.message : error}`);
   }
 }
 if (failed) process.exit(1);

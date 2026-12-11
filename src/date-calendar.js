@@ -19,6 +19,7 @@ import {
   isDate,
   isoWeekNumber,
   monthKey,
+  stepMonthKey,
   todayISO,
 } from "./date.js";
 import { normalizeRange, rangePosition } from "./date-range.js";
@@ -57,23 +58,6 @@ function parseFirstDay(value) {
 /** @param {string} month */
 function yearOf(month) {
   return Number(month.slice(0, 4));
-}
-
-/**
- * Step a `YYYY-MM` key by ±1, or `null` when the step leaves the canonical
- * 0001-01..9999-12 window. Pure arithmetic, so an out-of-range intermediate
- * date is never constructed and the calendar edges cannot throw.
- * @param {string} month
- * @param {number} amount
- * @returns {string | null}
- */
-function stepMonthKey(month, amount) {
-  const [year, index] = month.split("-").map(Number);
-  const absolute = year * 12 + (index - 1) + amount;
-  const stepYear = Math.floor(absolute / 12);
-  const stepMonth = (((absolute % 12) + 12) % 12) + 1;
-  if (stepYear < 1 || stepYear > 9999) return null;
-  return `${String(stepYear).padStart(4, "0")}-${String(stepMonth).padStart(2, "0")}`;
 }
 
 /**
@@ -175,8 +159,17 @@ export class DateCalendarElement extends HTMLElement {
     /** @type {DateSource | null} */
     this._source = null;
     /** Intent the host attached to the next activation of `date`.
-     * @type {{date: string, intent: unknown} | null} */
+     * @type {{date: string, intent: import("./activation-intents.js").PickIntent} | null} */
     this._hostIntent = null;
+    /**
+     * Monotonic activation generation (§11.2, newest-intent mechanism).
+     * Incremented by every new activation and by every programmatic `value`
+     * write — including a same-value write — so a pending older activation
+     * can never overwrite a newer intention. Checked after every suspension
+     * and again after `dateactivate` is dispatched, because a listener may
+     * itself assign `value` reentrantly.
+     */
+    this._activationGeneration = 0;
     this._sourceStates = new Map();
     this._loadedRanges = new Set();
     this._loadController = null;
@@ -308,7 +301,13 @@ export class DateCalendarElement extends HTMLElement {
         return;
       }
     }
+    // A value write through the attribute is a programmatic intention too:
+    // it supersedes any pending activation, exactly like the property setter.
+    if (name === "value") this._activationGeneration++;
     this._syncModel();
+    // _syncModel may clamp the display (canonical edges): reflect the model
+    // back so property, attribute and rendered grid never disagree.
+    if (name === "display" && this.hasAttribute("display")) this._reflect("display", this._model.display);
     this.render();
   }
 
@@ -337,7 +336,13 @@ export class DateCalendarElement extends HTMLElement {
   set value(value) {
     const next = value || "";
     if (next && !isDate(next)) throw new TypeError(`Invalid calendar value: ${next}`);
-    if (next === this._model.value) return;
+    // Invalidate pending activations before the same-value early return: an
+    // assignment is a newer intention even when the value does not change.
+    this._activationGeneration++;
+    if (next === this._model.value) {
+      this._reflect("value", next);
+      return;
+    }
     this._model.setValue(next);
     this._reflect("value", next);
     if (this._connected) this.render();
@@ -598,11 +603,20 @@ export class DateCalendarElement extends HTMLElement {
 
   /** @public @param {string} date @returns {DateState & {disabled: boolean}} */
   getDateState(date) {
+    return this._resolveDateState(date, this.min, this.max);
+  }
+
+  /**
+   * The one constraint resolution path, with bounds supplied by the caller so
+   * a full-grid render parses `min`/`max` once instead of once per cell.
+   * @param {string} date @param {string} min @param {string} max
+   * @returns {DateState & {disabled: boolean}}
+   */
+  _resolveDateState(date, min, max) {
     const fromSource = this._sourceStates.get(date) || {};
     const local = this._dateState?.(date, { ...fromSource }) || {};
     const state = { ...fromSource, ...local };
-    const outsideBounds =
-      (this.min && compareDates(date, this.min) < 0) || (this.max && compareDates(date, this.max) > 0);
+    const outsideBounds = (min && compareDates(date, min) < 0) || (max && compareDates(date, max) > 0);
     const explicitlyEnabled = state.enabled === true;
     // min/max > resolved state.disabled > isDateDisabled(), unless resolved
     // state.enabled === true lifts only isDateDisabled().
@@ -629,6 +643,8 @@ export class DateCalendarElement extends HTMLElement {
    * @param {string} date @returns {Promise<boolean>} */
   async ensureDate(date) {
     if (!isDate(date) || !this._source) return true;
+    // A load started while detached is tied to no session: fail closed.
+    if (!this._connected) return false;
     return (await this._loadDisplay(monthKey(date), false)) === "loaded";
   }
 
@@ -652,6 +668,15 @@ export class DateCalendarElement extends HTMLElement {
         if (!loader) throw new TypeError("Date source must be a function or expose load(range, { signal })");
         const payload = await loader(range, { signal: controller.signal });
         if (controller.signal.aborted) return "cancelled";
+        // A resolved-but-malformed payload fails closed, like a failed load:
+        // it must never silently authorize dates nobody confirmed.
+        if (payload != null && typeof payload !== "object")
+          throw new TypeError("Date source payload must be an object or an array");
+        if (payload && typeof payload === "object" && "dates" in payload) {
+          const dates = /** @type {{dates: unknown}} */ (payload).dates;
+          if (dates != null && typeof dates !== "object")
+            throw new TypeError("Date source payload must be an object or an array");
+        }
         for (const [date, state] of normalizeDateStates(payload)) this._sourceStates.set(date, state);
         this._loadedRanges.add(key);
         this.dispatchEvent(new CustomEvent("dateloadend", { detail: range, bubbles: true }));
@@ -829,6 +854,36 @@ export class DateCalendarElement extends HTMLElement {
   }
 
   /**
+   * Hand a host intent to the next activation of `date` (internal contract
+   * with the picker composition; not public API). The intent is consumed by
+   * that activation and tags its events, so a late response is matched to
+   * its own interaction.
+   * @internal
+   * @param {string} date
+   * @param {import("./activation-intents.js").PickIntent} intent
+   */
+  _attachHostIntent(date, intent) {
+    this._hostIntent = { date, intent };
+  }
+
+  /**
+   * Project a host-owned value onto the calendar (internal contract with the
+   * picker composition). This is a projection of the host's authority, not a
+   * new calendar intention, so it does not bump the activation generation:
+   * the host's own intent generation decides whether a pending activation
+   * still commits, and the activation stays observable through `dateactivate`.
+   * @internal
+   * @param {string} value
+   */
+  _syncHostValue(value) {
+    const next = value || "";
+    if (next === this._model.value) return;
+    this._model.setValue(next);
+    this._reflect("value", next);
+    if (this._connected) this.render();
+  }
+
+  /**
    * Run one explicit activation: availability check, then the cancelable
    * `dateactivate` seam, then selection. Click, keyboard and any other input
    * device share this single path, so an application that cancels
@@ -841,6 +896,13 @@ export class DateCalendarElement extends HTMLElement {
     const session = this._session;
     const hostIntent = this._hostIntent?.date === date ? this._hostIntent.intent : undefined;
     this._hostIntent = null;
+    // Newest-intent generation (§11.2): a programmatic value write, a newer
+    // activation, or a reentrant assignment from a dateactivate listener all
+    // supersede this activation. Re-checked after every suspension and after
+    // the event dispatch, never against a later live value.
+    const generation = ++this._activationGeneration;
+    const signal = session?.signal;
+    const isCurrent = () => generation === this._activationGeneration && signal != null && !signal.aborted;
     /** @param {Event} event */
     const tagged = (event) => {
       if (hostIntent !== undefined) activationIntents.set(event, hostIntent);
@@ -850,7 +912,7 @@ export class DateCalendarElement extends HTMLElement {
     // source resolves must not be treated as available, and a cancelled or
     // failed load must not authorize it either.
     const confirmed = await this.ensureDate(date);
-    if (!session || session.signal.aborted) return false;
+    if (!isCurrent()) return false;
     const state = this.getDateState(date);
     if (!confirmed || state.disabled) {
       this.dispatchEvent(tagged(new CustomEvent("dateinvalid", { detail: { date, state }, bubbles: true })));
@@ -865,7 +927,9 @@ export class DateCalendarElement extends HTMLElement {
         }),
       ),
     );
-    if (!accepted || session.signal.aborted) return false;
+    // A dateactivate listener may have assigned `value` synchronously: that
+    // newer intention wins over this commit, so check again after dispatch.
+    if (!accepted || !isCurrent()) return false;
     if (this.selection === "single") {
       const previousValue = this._model.value;
       this._model.setValue(date);
@@ -898,12 +962,11 @@ export class DateCalendarElement extends HTMLElement {
     if (!(cell instanceof HTMLTableCellElement)) return;
     const date = cell.dataset.date || "";
     if (!isDate(date)) return;
-    const previousDisplay = this.display;
-    this._model.setFocused(this._clamp(date));
-    this._reflect("display", this._model.display);
-    if (previousDisplay !== this.display) this._emitDisplayChange();
-    // Engines that do not focus a clicked cell still need the tab stop moved.
-    else this._syncRovingDom(this._model.focused);
+    // One focus transition, shared with keyboard navigation: focusDate()
+    // renders on a month change, moves the roving tab stop in-month, and
+    // emits displaychange. Cancelling the activation below does not cancel
+    // this navigation — the render already reflects the model.
+    this.focusDate(date, { moveFocus: false });
     void this.activateDate(date);
   }
 
@@ -959,25 +1022,33 @@ export class DateCalendarElement extends HTMLElement {
     const anchorFocused = this._model.focused;
     const anchorDisplay = this._model.display;
     this._model.firstDay = this.firstDay;
-    this._model.setFocused(date, { follow: false });
-    if (event.key === "ArrowLeft") this._model.moveFocusDays(-1);
-    else if (event.key === "ArrowRight") this._model.moveFocusDays(1);
-    else if (event.key === "ArrowUp") this._model.moveFocusDays(-7);
-    else if (event.key === "ArrowDown") this._model.moveFocusDays(7);
-    else if (event.key === "Home") this._model.focusWeekStart();
-    else if (event.key === "End") this._model.focusWeekEnd();
-    else if (event.key === "PageUp")
-      event.shiftKey ? this._model.moveFocusYears(-1) : this._model.moveFocusMonths(-1);
-    else if (event.key === "PageDown")
-      event.shiftKey ? this._model.moveFocusYears(1) : this._model.moveFocusMonths(1);
-    else return;
-    const next = this._model.focused;
+    let recognized = true;
+    let next = "";
+    try {
+      this._model.setFocused(date, { follow: false });
+      if (event.key === "ArrowLeft") this._model.moveFocusDays(-1);
+      else if (event.key === "ArrowRight") this._model.moveFocusDays(1);
+      else if (event.key === "ArrowUp") this._model.moveFocusDays(-7);
+      else if (event.key === "ArrowDown") this._model.moveFocusDays(7);
+      else if (event.key === "Home") this._model.focusWeekStart();
+      else if (event.key === "End") this._model.focusWeekEnd();
+      else if (event.key === "PageUp")
+        event.shiftKey ? this._model.moveFocusYears(-1) : this._model.moveFocusMonths(-1);
+      else if (event.key === "PageDown")
+        event.shiftKey ? this._model.moveFocusYears(1) : this._model.moveFocusMonths(1);
+      else recognized = false;
+      next = this._model.focused;
+    } catch {
+      // At a canonical edge (0001-01-01 / 9999-12-31) the move target does not
+      // exist: stay put instead of throwing past preventDefault().
+      next = date;
+    }
     // Restore the pre-navigation state; focusDate() decides follow/render.
     this._model.focused = anchorFocused;
     this._model.display = anchorDisplay;
-    if (!next) return;
+    if (!recognized) return;
     event.preventDefault();
-    this.focusDate(this._clamp(next));
+    if (next) this.focusDate(this._clamp(next));
   }
 
   /** @public @param {boolean} [load] */
@@ -994,8 +1065,10 @@ export class DateCalendarElement extends HTMLElement {
     const today = todayISO();
     const headingId = `${this._id}-heading`;
     const gridId = `${this._id}-grid`;
-    const minMonth = this.min ? monthKey(this.min) : "";
-    const maxMonth = this.max ? monthKey(this.max) : "";
+    const boundMin = this.min;
+    const boundMax = this.max;
+    const minMonth = boundMin ? monthKey(boundMin) : "";
+    const maxMonth = boundMax ? monthKey(boundMax) : "";
     const prevKey = stepMonthKey(display, -1);
     const nextKey = stepMonthKey(display, 1);
     const prevDisabled = Boolean(minMonth && prevKey !== null && prevKey < minMonth);
@@ -1031,7 +1104,7 @@ export class DateCalendarElement extends HTMLElement {
           : "";
         const cells = week
           .map((date) => {
-            const state = this.getDateState(date);
+            const state = this._resolveDateState(date, boundMin, boundMax);
             this._renderedStates.set(date, state);
             const outside = monthKey(date) !== display;
             const selected = this.value === date;

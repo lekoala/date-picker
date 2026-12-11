@@ -1,24 +1,10 @@
 /** Build classic, minified, CSS and standalone artifacts. */
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { minifyCss } from "./minify-css.js";
 
 const { version } = await Bun.file("package.json").json();
 const BANNER = `/*** @lekoala/date-picker v${version} - https://github.com/lekoala/date-picker ***/`;
 mkdirSync("dist", { recursive: true });
-
-/**
- * Strip comments and layout whitespace only. Bun's CSS bundler lowers modern
- * syntax (:is(), logical properties) for old engines, which makes the output
- * larger than the source for a package that already requires Popover.
- * @param {string} css
- */
-function minifyCss(css) {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\s+/g, " ")
-    .replace(/\s*([{};,>])\s*/g, "$1")
-    .replace(/;}/g, "}")
-    .trim();
-}
 
 const css = readFileSync("src/date-picker.css", "utf8");
 

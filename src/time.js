@@ -12,7 +12,7 @@ function parseTimeParts(value) {
   const minute = Number(match[2]);
   const second = match[3] === undefined ? 0 : Number(match[3]);
   const millisecond = match[4] === undefined ? 0 : Number(match[4].padEnd(3, "0"));
-  if (hour > 23 || minute > 59 || second > 59 || millisecond > 999) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
   return { hour, minute, second, millisecond };
 }
 

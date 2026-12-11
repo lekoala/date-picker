@@ -250,7 +250,7 @@ Undocumented structural mutations carry no guarantee:
 
 A security or native-data-integrity defect is still acceptable **inside a supported usage**, with a reproducible scenario. It is not required to be robust against arbitrary combinations of DOM mutations.
 
-The initial `name` is captured for restoration; the current `name` stays dynamic.
+The initial `name` is captured for restoration; the current `name` stays dynamic. The submission name's authority while enhanced is the hidden field: the visible input normally has no `name`, so only a *present* `name` attribute on it (including `name=""`) is an explicit application write — a non-empty value renames the submission field, an empty value clears the submission name while keeping the canonical value. Teardown restores the hidden field's current name (or its deliberate absence), never falling back to the originally authored name when a hidden field exists.
 
 ### 11.4 Reconnect is a new session
 

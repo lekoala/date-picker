@@ -1,3 +1,5 @@
+import { isDate } from "./date.js";
+
 /**
  * Normalize source payloads to a Map keyed by canonical date.
  * Accepted shapes: { dates: {...} }, { "YYYY-MM-DD": {...} }, or [{date,...}].
@@ -14,12 +16,16 @@ export function normalizeDateStates(payload) {
     for (const item of raw) {
       if (!item || typeof item !== "object" || !("date" in item)) continue;
       const { date, ...state } = /** @type {{date:string} & Record<string, unknown>} */ (item);
+      // Garbage keys never enter the cache: they could only grow it, and a
+      // state keyed by a non-date can never authorize a canonical date.
+      if (!isDate(String(date))) continue;
       map.set(String(date), state);
     }
     return map;
   }
   if (raw && typeof raw === "object") {
     for (const [date, state] of Object.entries(raw)) {
+      if (!isDate(date)) continue;
       map.set(date, state && typeof state === "object" ? /** @type {Record<string, unknown>} */ (state) : {});
     }
   }

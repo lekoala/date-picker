@@ -34,6 +34,15 @@ export declare function addMonths(value: string, amount: number): string;
 export declare function addYears(value: string, amount: number): string;
 /** @param {string} month @param {number} amount */
 export declare function shiftMonth(month: string, amount: number): string;
+/**
+ * Step a `YYYY-MM` key by ±1, or `null` when the step leaves the canonical
+ * 0001-01..9999-12 window. Pure arithmetic, so an out-of-range intermediate
+ * date is never constructed and the calendar edges cannot throw.
+ * @param {string} month
+ * @param {number} amount
+ * @returns {string | null}
+ */
+export declare function stepMonthKey(month: string, amount: number): string | null;
 /** @param {string} value */
 export declare function startOfMonth(value: string): string;
 /** @param {string} value */

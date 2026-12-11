@@ -54,6 +54,10 @@
     return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   }
   function daysInMonth(year, month) {
+    if (!Number.isInteger(year) || year < 1 || year > 9999)
+      throw new RangeError("year must be an integer in 1..9999");
+    if (!Number.isInteger(month) || month < 1 || month > 12)
+      throw new RangeError("month must be an integer in 1..12");
     if (month === 2)
       return isLeapYear(year) ? 29 : 28;
     return [4, 6, 9, 11].includes(month) ? 30 : 31;
@@ -146,6 +150,15 @@
     const start = `${monthKey(month)}-01`;
     return monthKey(addMonths(start, amount));
   }
+  function stepMonthKey(month, amount) {
+    const [year, index] = month.split("-").map(Number);
+    const absolute = year * 12 + (index - 1) + amount;
+    const stepYear = Math.floor(absolute / 12);
+    const stepMonth = (absolute % 12 + 12) % 12 + 1;
+    if (stepYear < 1 || stepYear > 9999)
+      return null;
+    return `${String(stepYear).padStart(4, "0")}-${String(stepMonth).padStart(2, "0")}`;
+  }
   function startOfMonth(value) {
     return `${monthKey(value)}-01`;
   }
@@ -176,6 +189,7 @@
     return addDays(startOfWeek(value, firstDay), 6);
   }
   function getMonthWeeks(value, options = {}) {
+    options = options ?? {};
     const firstDay = options.firstDay ?? 1;
     const start = startOfWeek(startOfMonth(value), firstDay);
     const end = endOfWeek(endOfMonth(value), firstDay);
@@ -391,6 +405,39 @@
     get range() {
       return { start: this.start, end: this.end };
     }
+    get displayableRange() {
+      const { start, end } = this.range;
+      if (!start)
+        return { start: "", end: "" };
+      if (end && compareDates(end, start) < 0)
+        return { start, end: "" };
+      return { start, end };
+    }
+    setBound(which, value) {
+      const next = value || "";
+      if (next && !isDate(next))
+        throw new TypeError(`Invalid range ${which}: ${next}`);
+      if (which === "end" ? this.end === next : this.start === next)
+        return false;
+      if (which === "end")
+        this.end = next;
+      else
+        this.start = next;
+      return true;
+    }
+    setPair(pair) {
+      const start = pair?.start || "";
+      const end = pair?.end || "";
+      if (start && !isDate(start))
+        throw new TypeError(`Invalid range start: ${start}`);
+      if (end && !isDate(end))
+        throw new TypeError(`Invalid range end: ${end}`);
+      const changedStart = this.start !== start;
+      const changedEnd = this.end !== end;
+      this.start = start;
+      this.end = end;
+      return changedStart || changedEnd;
+    }
     get complete() {
       return Boolean(this.start && this.end && compareDates(this.end, this.start) >= 0);
     }
@@ -603,6 +650,8 @@
   var BIDI2 = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g;
   var dateFormatters = new Map;
   var digitMaps = new Map;
+  var monthNameCache = new Map;
+  var weekdayNameCache = new Map;
   function cached(cache, key, create) {
     const existing = cache.get(key);
     if (existing !== undefined)
@@ -692,23 +741,31 @@
   }
   function monthNames(locale = "", style = "long") {
     const resolved = resolveLocale(locale);
-    const formatter = dateFormatter(resolved, { calendar: "gregory", month: style, timeZone: "UTC" });
-    return Array.from({ length: 12 }, (_, index) => formatter.format(toIntlDate(`2026-${String(index + 1).padStart(2, "0")}-15`)));
+    return [
+      ...cached(monthNameCache, `${resolved}|${style}`, () => {
+        const formatter = dateFormatter(resolved, { calendar: "gregory", month: style, timeZone: "UTC" });
+        return Array.from({ length: 12 }, (_, index) => formatter.format(toIntlDate(`2026-${String(index + 1).padStart(2, "0")}-15`)));
+      })
+    ];
   }
   function weekdayNames(locale = "", firstDay = 1, style = "short") {
     const resolved = resolveLocale(locale);
-    const formatter = dateFormatter(resolved, {
-      calendar: "gregory",
-      weekday: style,
-      timeZone: "UTC"
-    });
     const normalized = normalizeFirstDay(firstDay);
-    const sunday = toIntlDate("2026-01-04");
-    return Array.from({ length: 7 }, (_, index) => {
-      const date = new Date(sunday);
-      date.setUTCDate(sunday.getUTCDate() + (normalized + index) % 7);
-      return formatter.format(date);
-    });
+    return [
+      ...cached(weekdayNameCache, `${resolved}|${normalized}|${style}`, () => {
+        const formatter = dateFormatter(resolved, {
+          calendar: "gregory",
+          weekday: style,
+          timeZone: "UTC"
+        });
+        const sunday = toIntlDate("2026-01-04");
+        return Array.from({ length: 7 }, (_, index) => {
+          const date = new Date(sunday);
+          date.setUTCDate(sunday.getUTCDate() + (normalized + index) % 7);
+          return formatter.format(date);
+        });
+      })
+    ];
   }
   function escapeRegExp(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -766,7 +823,16 @@
       format(value) {
         if (!isDate(value))
           return "";
-        return formatter.format(toIntlDate(value));
+        if (value >= "1000-01-01")
+          return formatter.format(toIntlDate(value));
+        return formatter.formatToParts(toIntlDate(value)).map((part) => {
+          if (part.type !== "year")
+            return part.value;
+          const year = Number(normalizeDigits(part.value, resolved, { trim: false }));
+          if (!Number.isInteger(year) || year < 1 || year > 9999)
+            return part.value;
+          return String(year).padStart(4, "0").split("").map((digit) => localDigits.get(digit) ?? digit).join("");
+        }).join("");
       },
       parse(text) {
         const normalized = normalizeDigits(text, resolved);
@@ -849,12 +915,16 @@
         if (!item || typeof item !== "object" || !("date" in item))
           continue;
         const { date, ...state } = item;
+        if (!isDate(String(date)))
+          continue;
         map.set(String(date), state);
       }
       return map;
     }
     if (raw && typeof raw === "object") {
       for (const [date, state] of Object.entries(raw)) {
+        if (!isDate(date))
+          continue;
         map.set(date, state && typeof state === "object" ? state : {});
       }
     }
@@ -885,15 +955,6 @@
   }
   function yearOf(month) {
     return Number(month.slice(0, 4));
-  }
-  function stepMonthKey(month, amount) {
-    const [year, index] = month.split("-").map(Number);
-    const absolute = year * 12 + (index - 1) + amount;
-    const stepYear = Math.floor(absolute / 12);
-    const stepMonth = (absolute % 12 + 12) % 12 + 1;
-    if (stepYear < 1 || stepYear > 9999)
-      return null;
-    return `${String(stepYear).padStart(4, "0")}-${String(stepMonth).padStart(2, "0")}`;
   }
   function rangeAttributeMap(position) {
     return {
@@ -953,6 +1014,7 @@
       this._renderRoot = null;
       this._source = null;
       this._hostIntent = null;
+      this._activationGeneration = 0;
       this._sourceStates = new Map;
       this._loadedRanges = new Set;
       this._loadController = null;
@@ -1068,7 +1130,11 @@
           return;
         }
       }
+      if (name === "value")
+        this._activationGeneration++;
       this._syncModel();
+      if (name === "display" && this.hasAttribute("display"))
+        this._reflect("display", this._model.display);
       this.render();
     }
     _queueFocus(callback) {
@@ -1093,8 +1159,11 @@
       const next = value || "";
       if (next && !isDate(next))
         throw new TypeError(`Invalid calendar value: ${next}`);
-      if (next === this._model.value)
+      this._activationGeneration++;
+      if (next === this._model.value) {
+        this._reflect("value", next);
         return;
+      }
       this._model.setValue(next);
       this._reflect("value", next);
       if (this._connected)
@@ -1299,10 +1368,13 @@
       return { start: first[0], end: last[6] };
     }
     getDateState(date) {
+      return this._resolveDateState(date, this.min, this.max);
+    }
+    _resolveDateState(date, min, max) {
       const fromSource = this._sourceStates.get(date) || {};
       const local = this._dateState?.(date, { ...fromSource }) || {};
       const state = { ...fromSource, ...local };
-      const outsideBounds = this.min && compareDates(date, this.min) < 0 || this.max && compareDates(date, this.max) > 0;
+      const outsideBounds = min && compareDates(date, min) < 0 || max && compareDates(date, max) > 0;
       const explicitlyEnabled = state.enabled === true;
       const disabledByRule = explicitlyEnabled ? false : Boolean(this._isDateDisabled?.(date));
       const disabled = Boolean(outsideBounds) || Boolean(state.disabled) || disabledByRule;
@@ -1323,6 +1395,8 @@
     async ensureDate(date) {
       if (!isDate(date) || !this._source)
         return true;
+      if (!this._connected)
+        return false;
       return await this._loadDisplay(monthKey(date), false) === "loaded";
     }
     async _loadDisplay(display, rerender = true) {
@@ -1349,6 +1423,13 @@
           const payload = await loader(range, { signal: controller.signal });
           if (controller.signal.aborted)
             return "cancelled";
+          if (payload != null && typeof payload !== "object")
+            throw new TypeError("Date source payload must be an object or an array");
+          if (payload && typeof payload === "object" && "dates" in payload) {
+            const dates = payload.dates;
+            if (dates != null && typeof dates !== "object")
+              throw new TypeError("Date source payload must be an object or an array");
+          }
           for (const [date, state] of normalizeDateStates(payload))
             this._sourceStates.set(date, state);
           this._loadedRanges.add(key);
@@ -1498,19 +1579,34 @@
       if (target instanceof HTMLElement)
         target.focus();
     }
+    _attachHostIntent(date, intent) {
+      this._hostIntent = { date, intent };
+    }
+    _syncHostValue(value) {
+      const next = value || "";
+      if (next === this._model.value)
+        return;
+      this._model.setValue(next);
+      this._reflect("value", next);
+      if (this._connected)
+        this.render();
+    }
     async activateDate(date) {
       if (!this._connected)
         return false;
       const session = this._session;
       const hostIntent = this._hostIntent?.date === date ? this._hostIntent.intent : undefined;
       this._hostIntent = null;
+      const generation = ++this._activationGeneration;
+      const signal = session?.signal;
+      const isCurrent = () => generation === this._activationGeneration && signal != null && !signal.aborted;
       const tagged = (event) => {
         if (hostIntent !== undefined)
           activationIntents.set(event, hostIntent);
         return event;
       };
       const confirmed = await this.ensureDate(date);
-      if (!session || session.signal.aborted)
+      if (!isCurrent())
         return false;
       const state = this.getDateState(date);
       if (!confirmed || state.disabled) {
@@ -1522,7 +1618,7 @@
         bubbles: true,
         cancelable: true
       })));
-      if (!accepted || session.signal.aborted)
+      if (!accepted || !isCurrent())
         return false;
       if (this.selection === "single") {
         const previousValue = this._model.value;
@@ -1561,13 +1657,7 @@
       const date = cell.dataset.date || "";
       if (!isDate(date))
         return;
-      const previousDisplay = this.display;
-      this._model.setFocused(this._clamp(date));
-      this._reflect("display", this._model.display);
-      if (previousDisplay !== this.display)
-        this._emitDisplayChange();
-      else
-        this._syncRovingDom(this._model.focused);
+      this.focusDate(date, { moveFocus: false });
       this.activateDate(date);
     }
     _onChange(event) {
@@ -1610,32 +1700,39 @@
       const anchorFocused = this._model.focused;
       const anchorDisplay = this._model.display;
       this._model.firstDay = this.firstDay;
-      this._model.setFocused(date, { follow: false });
-      if (event.key === "ArrowLeft")
-        this._model.moveFocusDays(-1);
-      else if (event.key === "ArrowRight")
-        this._model.moveFocusDays(1);
-      else if (event.key === "ArrowUp")
-        this._model.moveFocusDays(-7);
-      else if (event.key === "ArrowDown")
-        this._model.moveFocusDays(7);
-      else if (event.key === "Home")
-        this._model.focusWeekStart();
-      else if (event.key === "End")
-        this._model.focusWeekEnd();
-      else if (event.key === "PageUp")
-        event.shiftKey ? this._model.moveFocusYears(-1) : this._model.moveFocusMonths(-1);
-      else if (event.key === "PageDown")
-        event.shiftKey ? this._model.moveFocusYears(1) : this._model.moveFocusMonths(1);
-      else
-        return;
-      const next = this._model.focused;
+      let recognized = true;
+      let next = "";
+      try {
+        this._model.setFocused(date, { follow: false });
+        if (event.key === "ArrowLeft")
+          this._model.moveFocusDays(-1);
+        else if (event.key === "ArrowRight")
+          this._model.moveFocusDays(1);
+        else if (event.key === "ArrowUp")
+          this._model.moveFocusDays(-7);
+        else if (event.key === "ArrowDown")
+          this._model.moveFocusDays(7);
+        else if (event.key === "Home")
+          this._model.focusWeekStart();
+        else if (event.key === "End")
+          this._model.focusWeekEnd();
+        else if (event.key === "PageUp")
+          event.shiftKey ? this._model.moveFocusYears(-1) : this._model.moveFocusMonths(-1);
+        else if (event.key === "PageDown")
+          event.shiftKey ? this._model.moveFocusYears(1) : this._model.moveFocusMonths(1);
+        else
+          recognized = false;
+        next = this._model.focused;
+      } catch {
+        next = date;
+      }
       this._model.focused = anchorFocused;
       this._model.display = anchorDisplay;
-      if (!next)
+      if (!recognized)
         return;
       event.preventDefault();
-      this.focusDate(this._clamp(next));
+      if (next)
+        this.focusDate(this._clamp(next));
     }
     render(load = true) {
       if (!this._connected)
@@ -1651,8 +1748,10 @@
       const today = todayISO();
       const headingId = `${this._id}-heading`;
       const gridId = `${this._id}-grid`;
-      const minMonth = this.min ? monthKey(this.min) : "";
-      const maxMonth = this.max ? monthKey(this.max) : "";
+      const boundMin = this.min;
+      const boundMax = this.max;
+      const minMonth = boundMin ? monthKey(boundMin) : "";
+      const maxMonth = boundMax ? monthKey(boundMax) : "";
       const prevKey = stepMonthKey(display, -1);
       const nextKey = stepMonthKey(display, 1);
       const prevDisabled = Boolean(minMonth && prevKey !== null && prevKey < minMonth);
@@ -1672,7 +1771,7 @@
       const rows = weeks.map((week) => {
         const weekNumber = showWeeks ? `<th scope="row" class="dp-week-number">${isoWeekNumber(week[0])}</th>` : "";
         const cells = week.map((date) => {
-          const state = this.getDateState(date);
+          const state = this._resolveDateState(date, boundMin, boundMax);
           this._renderedStates.set(date, state);
           const outside = monthKey(date) !== display;
           const selected = this.value === date;
@@ -2153,6 +2252,7 @@
       this.canonical = "";
       this._dirty = false;
       this._commitId = 0;
+      this._validityMessage = "";
       this._session = createSession();
       this._originalName = input.getAttribute("name") || "";
       this._attributeObserver = null;
@@ -2200,12 +2300,6 @@
     get placeholder() {
       return this.adapter.placeholder;
     }
-    get isDisabled() {
-      return this.input.matches(":disabled");
-    }
-    get isReadOnly() {
-      return this.input.readOnly;
-    }
     setupFormValue() {
       const input = this.input;
       this._originalName = input.getAttribute("name") || "";
@@ -2218,17 +2312,21 @@
     }
     syncInputState() {
       const input = this.input;
-      const name = input.getAttribute("name") || "";
-      if (name) {
-        if (!this.hidden) {
-          const hidden = document.createElement("input");
-          hidden.type = "hidden";
-          hidden.value = this.canonical;
-          input.insertAdjacentElement("afterend", hidden);
-          this.hidden = hidden;
+      const name = input.getAttribute("name");
+      if (name !== null) {
+        if (name) {
+          if (!this.hidden) {
+            const hidden = document.createElement("input");
+            hidden.type = "hidden";
+            hidden.value = this.canonical;
+            input.insertAdjacentElement("afterend", hidden);
+            this.hidden = hidden;
+          }
+          if (this.hidden)
+            this.hidden.name = name;
+        } else if (this.hidden) {
+          this.hidden.removeAttribute("name");
         }
-        if (this.hidden)
-          this.hidden.name = name;
         input.removeAttribute("name");
       }
       if (this.hidden) {
@@ -2319,6 +2417,7 @@
       this.setValidity(this.messages.invalidDate);
     }
     setValidity(message = "", options = {}) {
+      this._validityMessage = message || "";
       setInputValidity(this.input, message, options);
     }
     async commit(options = {}) {
@@ -2329,15 +2428,11 @@
         return { status: "stale", commitId };
       const text = input.value.trim();
       if (!text) {
-        if (commitId !== this._commitId)
-          return { status: "stale", commitId };
         this.setValidity("");
         return { status: "clear", value: "", commitId };
       }
       const parsed = this.adapter.parse(text);
       if (!parsed) {
-        if (commitId !== this._commitId)
-          return { status: "stale", commitId };
         if (this.hidden)
           this.hidden.value = "";
         this.setValidity(this.messages.invalidDate, { announce: true });
@@ -2346,6 +2441,9 @@
       if (this.confirm) {
         const result = await this.confirm(parsed, options);
         if (session.signal.aborted || commitId !== this._commitId) {
+          return { status: "stale", commitId };
+        }
+        if (options.user && !isEditable(input)) {
           return { status: "stale", commitId };
         }
         if (!result?.ok) {
@@ -2384,13 +2482,22 @@
       this._session.abort();
       this._attributeObserver?.disconnect();
       this._attributeObserver = null;
-      this.input.removeAttribute("aria-invalid");
+      if (this._validityMessage && this.input.validationMessage === this._validityMessage) {
+        this.setValidity("");
+      }
+      this._validityMessage = "";
       if (this._generatedMaxLength !== null)
         this.input.removeAttribute("maxlength");
       this._generatedMaxLength = null;
-      const hiddenName = this.hidden?.getAttribute("name") || this._originalName;
-      if (hiddenName)
-        this.input.setAttribute("name", hiddenName);
+      if (this.hidden) {
+        const hiddenName = this.hidden.getAttribute("name");
+        if (hiddenName)
+          this.input.setAttribute("name", hiddenName);
+        else
+          this.input.removeAttribute("name");
+      } else if (this._originalName) {
+        this.input.setAttribute("name", this._originalName);
+      }
       this.hidden?.remove();
       this.hidden = null;
     }
@@ -2406,7 +2513,7 @@
     const minute = Number(match[2]);
     const second = match[3] === undefined ? 0 : Number(match[3]);
     const millisecond = match[4] === undefined ? 0 : Number(match[4].padEnd(3, "0"));
-    if (hour > 23 || minute > 59 || second > 59 || millisecond > 999)
+    if (hour > 23 || minute > 59 || second > 59)
       return null;
     return { hour, minute, second, millisecond };
   }
@@ -2468,6 +2575,7 @@
       this._lastFocusEndpoint = "";
       this._activationId = 0;
       this._previewDate = "";
+      this._previewKey = "";
       this._buttons = [];
       this._returnFocus = null;
       this._panel = null;
@@ -2476,6 +2584,7 @@
       this._rangeOriginalDescribedBy = ["", ""];
       this._formatHint = null;
       this._generatedPlaceholders = new WeakSet;
+      this._generatedInputModes = new WeakSet;
       this._session = null;
       this._stopTracking = null;
       this._open = false;
@@ -2555,7 +2664,7 @@
       this._configureField(this._field);
       this._field.onAttributesChanged = () => this._syncInputState();
       this._field.confirm = (date, options) => this._confirmDate(date, options);
-      this._setupFormValue();
+      this._field.setupFormValue();
       this._build();
       this._syncInputState();
       this._bind();
@@ -2567,7 +2676,7 @@
       else if (!input.value)
         this._setValue("", { emit: false, format: false });
       else
-        input.setCustomValidity(this.messages.invalidDate);
+        this._field.setValidity(this.messages.invalidDate);
       if (this._field.hidden)
         this._field.hidden.defaultValue = this._value;
       this._field.adoptDefault();
@@ -2631,14 +2740,14 @@
       const startText = startInput.value;
       const endText = endInput.value;
       this._setRange(initialStart || "", initialEnd || "", { emit: false });
-      for (const [input, text, initial] of [
-        [startInput, startText, initialStart],
-        [endInput, endText, initialEnd]
+      for (const [index, text, initial] of [
+        [0, startText, initialStart],
+        [1, endText, initialEnd]
       ]) {
         if (!text.trim() || isDate(initial))
           continue;
-        input.value = text;
-        input.setCustomValidity(this.messages.invalidDate);
+        this._fields[index].input.value = text;
+        this._fields[index].setValidity(this.messages.invalidDate);
       }
       if (this._fields[0].hidden)
         this._fields[0].hidden.defaultValue = this._range.start;
@@ -2682,6 +2791,10 @@
       const input = field.input;
       const original = this._fields?.includes(field) ? this._rangeOriginalDescribedBy[this._fields?.indexOf(field) ?? 0] || "" : this._originalDescribedBy;
       field.teardown();
+      if (this._generatedPlaceholders.has(input))
+        input.removeAttribute("placeholder");
+      if (this._generatedInputModes.has(input))
+        input.removeAttribute("inputmode");
       if (original)
         input.setAttribute("aria-describedby", original);
       else
@@ -2899,9 +3012,6 @@
     _adapter() {
       return this._field?.adapter ?? this._fields?.[0]?.adapter ?? createDateAdapter(this.locale);
     }
-    _setupFormValue() {
-      this._field?.setupFormValue();
-    }
     _configureField(field) {
       field.setFormatOnType(this.formatOnType);
     }
@@ -3010,19 +3120,29 @@
       this._refreshLocale();
       this._refreshButtonLabel();
     }
-    _bindPopup(signal, input, restore) {
+    _bindPopup(signal, entries, restoreAll) {
       this.ownerDocument.addEventListener("pointerdown", (event) => {
         if (!this._open || event.composedPath().includes(this))
           return;
         this.hide(false);
       }, { capture: true, signal });
       this.ownerDocument.addEventListener("reset", (event) => {
-        if (!(event.target instanceof HTMLFormElement) || !input || event.target !== input.form)
+        if (!(event.target instanceof HTMLFormElement))
+          return;
+        const affected = entries.filter((entry) => entry.input && entry.input.form === event.target);
+        if (!affected.length)
           return;
         this.hide(false);
+        for (const entry of affected)
+          entry.field?.dirty();
         queueMicrotask(guard(signal, () => {
-          if (!event.defaultPrevented)
-            restore();
+          if (event.defaultPrevented)
+            return;
+          if (affected.length === entries.length)
+            restoreAll();
+          else
+            for (const entry of affected)
+              this._restoreRangeBound(entry.bound);
         }));
       }, { capture: true, signal });
       this.addEventListener("keydown", (event) => this._onEscape(event), { signal });
@@ -3098,7 +3218,7 @@
         });
       }, { signal });
       calendar.addEventListener("dateloadend", () => void this.validate(), { signal });
-      this._bindPopup(signal, this._input, () => this._restoreDefault());
+      this._bindPopup(signal, [{ input: this._input, bound: "", field: this._field }], () => this._restoreDefault());
     }
     _bindRange() {
       const calendar = this._calendar;
@@ -3170,7 +3290,11 @@
       calendar.addEventListener("pointerover", (event) => this._onGridPointerOver(event), { signal });
       calendar.addEventListener("pointerleave", () => this._onGridPointerLeave(), { signal });
       calendar.addEventListener("dateloadend", () => void this.validate(), { signal });
-      this._bindPopup(signal, this._fields?.[0]?.input, () => this._restoreRangeDefault());
+      this._bindPopup(signal, (this._fields || []).map((field, index) => ({
+        input: field.input,
+        bound: index === 1 ? "end" : "start",
+        field
+      })), () => this._restoreRangeDefault());
     }
     _activateRangeEndpoint(endpoint) {
       const calendar = this._calendar;
@@ -3268,7 +3392,7 @@
     _attachIntent(date) {
       if (!this._calendar)
         return;
-      this._calendar._hostIntent = { date, intent: { id: ++this._activationId } };
+      this._calendar._attachHostIntent(date, { id: ++this._activationId });
     }
     _supersedeActivations() {
       this._activationId++;
@@ -3306,12 +3430,23 @@
       if (!calendar || !this._range || !this._open)
         return;
       const candidate = isDate(date) && !calendar.getDateState(date).disabled ? date : "";
+      const key = [
+        candidate,
+        this._range.start,
+        this._range.end,
+        this._range.activeEndpoint,
+        this._boundEditable("start") ? "1" : "0",
+        this._boundEditable("end") ? "1" : "0"
+      ].join("|");
+      if (candidate && key === this._previewKey)
+        return;
       const preview = candidate ? this._range.previewRange(candidate, (bound) => this._boundEditable(bound)) : null;
       if (!preview) {
         this._clearPreview();
         return;
       }
       this._previewDate = candidate;
+      this._previewKey = key;
       calendar.toggleAttribute("data-range-preview", true);
       calendar.highlightedRange = preview;
     }
@@ -3362,7 +3497,7 @@
       calendar.renderDay = this._renderDay;
       calendar.isDateDisabled = this._isDateDisabled;
       if (!this._rangeMode() && this._value)
-        calendar.value = this._value;
+        calendar._syncHostValue(this._value);
       if (panel)
         panel.setAttribute("aria-label", this.messages.calendar);
     }
@@ -3406,6 +3541,7 @@
     _applyInputMode(field) {
       if (field.mask && !field.input.hasAttribute("inputmode")) {
         field.input.setAttribute("inputmode", "numeric");
+        this._generatedInputModes.add(field.input);
       }
     }
     _applyMaxLength(field) {
@@ -3452,7 +3588,7 @@
         this._reflectValue(this._value);
       this._field?.setCanonical(this._value, { format: options.format !== false });
       if (this._calendar) {
-        this._calendar.value = this._value;
+        this._calendar._syncHostValue(this._value);
         if (this._value && options.moveDisplay !== false)
           this._calendar.focusedDate = this._value;
       }
@@ -3488,18 +3624,29 @@
       }
       return { ok: true };
     }
+    async _awaitFieldCommit(field, options = {}) {
+      const session = this._session;
+      if (!session)
+        return null;
+      const result = await field.commit(options);
+      if (session.signal.aborted || !field.isCommitCurrent(result.commitId))
+        return null;
+      if (options.user ? !isEditable(field.input) : field.input.matches(":disabled"))
+        return null;
+      return result;
+    }
     async _commitText(emit, options = {}) {
       const field = this._field;
-      const session = this._session;
-      if (!field || !session)
+      if (!field)
         return false;
       if (!options.force && !field.isDirty)
         return false;
-      const result = await field.commit(options);
-      if (session.signal.aborted || !field.isCommitCurrent(result.commitId)) {
+      const result = await this._awaitFieldCommit(field, { ...options, user: !options.force });
+      if (!result || result.status === "stale" || result.status === "invalid")
         return false;
-      }
-      if (result.status === "stale" || result.status === "invalid")
+      if (!field.isCommitCurrent(result.commitId))
+        return false;
+      if (options.force ? field.input.matches(":disabled") : !isEditable(field.input))
         return false;
       this._setValue(result.value || "", {
         emit,
@@ -3510,24 +3657,26 @@
     }
     async _commitFieldText(which) {
       const fields = this._fields;
-      const session = this._session;
-      if (!fields || !session)
+      if (!fields)
         return false;
       const index = which === "end" ? 1 : 0;
       const field = fields[index];
       if (!field?.isDirty)
         return false;
-      const result = await field.commit();
-      if (session.signal.aborted || !field.isCommitCurrent(result.commitId))
+      const result = await this._awaitFieldCommit(field, { user: true });
+      if (!result || result.status === "stale")
         return false;
-      if (result.status === "stale")
+      if (!field.isCommitCurrent(result.commitId) || !isEditable(field.input))
         return false;
       if (result.status === "invalid") {
         this._orderTags.delete(index);
         return false;
       }
-      this._setBound(which, result.value || "", { emit: false, user: true, format: result.status === "ok" });
-      return true;
+      return this._setBound(which, result.value || "", {
+        emit: false,
+        user: true,
+        format: result.status === "ok"
+      });
     }
     _setBound(which, value, options = {}) {
       if (!this._range)
@@ -3544,10 +3693,7 @@
       const next = value || "";
       const previous = field.canonical;
       field.setCanonical(next, { format: options.format !== false });
-      if (which === "end")
-        this._range.end = next;
-      else
-        this._range.start = next;
+      this._range.setBound(which, next);
       const changed = previous !== next;
       if (changed) {
         this._syncHighlight();
@@ -3564,8 +3710,7 @@
     _setRange(start, end, options = {}) {
       if (!this._range || !this._fields)
         return;
-      this._range.start = start || "";
-      this._range.end = end || "";
+      this._range.setPair({ start: start || "", end: end || "" });
       this._fields[0].setCanonical(start || "", { format: options.format !== false });
       this._fields[1].setCanonical(end || "", { format: options.format !== false });
       this._syncHighlight();
@@ -3584,17 +3729,13 @@
       this.dispatchEvent(new CustomEvent("rangechange", { detail: { ...this._range.range }, bubbles: true }));
     }
     _displayRange() {
-      const { start, end } = this._range?.range ?? { start: "", end: "" };
-      if (!start)
-        return { start: "", end: "" };
-      if (end && compareDates(end, start) < 0)
-        return { start, end: "" };
-      return { start, end };
+      return this._range ? this._range.displayableRange : { start: "", end: "" };
     }
     _syncHighlight() {
       if (!this._calendar || !this._range)
         return;
       this._previewDate = "";
+      this._previewKey = "";
       this._calendar.removeAttribute("data-range-preview");
       this._calendar.highlightedRange = this._displayRange();
     }
@@ -3668,6 +3809,19 @@
       }
       this.validate();
     }
+    _restoreRangeBound(which) {
+      if (!this._fields || !this._range || !which)
+        return;
+      const index = which === "end" ? 1 : 0;
+      const value = this._fields[index].restoreDefault();
+      this._setBound(which, value, { format: true });
+      if (this._calendar) {
+        const target = this._range.start || value || todayISO();
+        this._calendar.display = monthKey(target);
+        this._calendar.focusedDate = target;
+      }
+      this.validate();
+    }
     _restoreRangeDefault() {
       if (!this._fields)
         return;
@@ -3730,6 +3884,8 @@
             return fields.every((field) => field.input.checkValidity());
           }
           if (!field.isCommitCurrent(result.commitId))
+            continue;
+          if (field.input.matches(":disabled"))
             continue;
           if (result.status === "invalid")
             this._orderTags.delete(index);

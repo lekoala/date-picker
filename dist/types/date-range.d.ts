@@ -94,6 +94,30 @@ export declare class DateRangeController {
     constructor();
     /** @returns {DateRange} */
     get range(): DateRange;
+    /**
+     * The only projection allowed to paint a band: an ordered pair, or a
+     * start-only pair when the business range is inverted or start-less.
+     * Reading it never mutates the pair.
+     * @returns {DateRange}
+     */
+    get displayableRange(): DateRange;
+    /**
+     * Write one bound (typed entry, reset, programmatic assignment). Returns
+     * whether the bound actually moved. The pair is stored exactly as given:
+     * a typed pair may be temporarily inverted, so this never reorders or
+     * normalizes — `normalizeRange()` stays the public-assignment contract.
+     * @param {"start" | "end"} which @param {string} value @returns {boolean}
+     */
+    setBound(which: "start" | "end", value: string): boolean;
+    /**
+     * Write the whole pair atomically (a typed pair may be temporarily
+     * inverted; see `setBound`). Returns whether either bound moved.
+     * @param {{start?:string, end?:string}} pair @returns {boolean}
+     */
+    setPair(pair: {
+        start?: string;
+        end?: string;
+    }): boolean;
     /** Whether both bounds exist and are ordered (start <= end). */
     get complete(): boolean;
     /** @param {"" | "start" | "end"} endpoint */

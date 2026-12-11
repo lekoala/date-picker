@@ -5,6 +5,7 @@ import {
   addYears,
   clampDisplayMonth,
   compareDates,
+  daysInMonth,
   getMonthWeeks,
   isDate,
   isoWeekNumber,
@@ -17,6 +18,17 @@ test("civil date validation rejects impossible dates", () => {
   expect(isDate("2024-02-29")).toBe(true);
   expect(isDate("2023-02-29")).toBe(false);
   expect(isDate("2026-13-01")).toBe(false);
+});
+
+test("daysInMonth rejects out-of-range components instead of answering silently", () => {
+  expect(daysInMonth(2024, 2)).toBe(29);
+  expect(() => daysInMonth(2026, 13)).toThrow(RangeError);
+  expect(() => daysInMonth(2026, 0)).toThrow(RangeError);
+  expect(() => daysInMonth(2026, 2.5)).toThrow(RangeError);
+  expect(() => daysInMonth(0, 2)).toThrow(RangeError);
+  expect(() => daysInMonth(10000, 2)).toThrow(RangeError);
+  expect(() => daysInMonth(Number.NaN, 2)).toThrow(RangeError);
+  expect(getMonthWeeks("2026-09", null).length).toBe(5);
 });
 
 test("canonical months reject year zero and out-of-range months", () => {

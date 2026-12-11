@@ -93,6 +93,52 @@ export class DateRangeController {
     return { start: this.start, end: this.end };
   }
 
+  /**
+   * The only projection allowed to paint a band: an ordered pair, or a
+   * start-only pair when the business range is inverted or start-less.
+   * Reading it never mutates the pair.
+   * @returns {DateRange}
+   */
+  get displayableRange() {
+    const { start, end } = this.range;
+    if (!start) return { start: "", end: "" };
+    if (end && compareDates(end, start) < 0) return { start, end: "" };
+    return { start, end };
+  }
+
+  /**
+   * Write one bound (typed entry, reset, programmatic assignment). Returns
+   * whether the bound actually moved. The pair is stored exactly as given:
+   * a typed pair may be temporarily inverted, so this never reorders or
+   * normalizes — `normalizeRange()` stays the public-assignment contract.
+   * @param {"start" | "end"} which @param {string} value @returns {boolean}
+   */
+  setBound(which, value) {
+    const next = value || "";
+    if (next && !isDate(next)) throw new TypeError(`Invalid range ${which}: ${next}`);
+    if (which === "end" ? this.end === next : this.start === next) return false;
+    if (which === "end") this.end = next;
+    else this.start = next;
+    return true;
+  }
+
+  /**
+   * Write the whole pair atomically (a typed pair may be temporarily
+   * inverted; see `setBound`). Returns whether either bound moved.
+   * @param {{start?:string, end?:string}} pair @returns {boolean}
+   */
+  setPair(pair) {
+    const start = pair?.start || "";
+    const end = pair?.end || "";
+    if (start && !isDate(start)) throw new TypeError(`Invalid range start: ${start}`);
+    if (end && !isDate(end)) throw new TypeError(`Invalid range end: ${end}`);
+    const changedStart = this.start !== start;
+    const changedEnd = this.end !== end;
+    this.start = start;
+    this.end = end;
+    return changedStart || changedEnd;
+  }
+
   /** Whether both bounds exist and are ordered (start <= end). */
   get complete() {
     return Boolean(this.start && this.end && compareDates(this.end, this.start) >= 0);
@@ -259,14 +305,32 @@ function earlier(a, b) {
  * @returns {() => void}
  */
 export function linkDateRange(start, end) {
-  const baseStartMax = start.max;
-  const baseEndMin = end.min;
+  // Constraint ownership: the author owns the base bounds, the link owns only
+  // the induced bounds it writes. The last value the link applied is kept so
+  // an author change made after linking is adopted as the new base instead
+  // of being overwritten by the captured one. One ambiguity is accepted and
+  // documented: assigning the author bound exactly the value the link last
+  // applied is indistinguishable from the link's own write, so it is treated
+  // as link-owned until the next divergent assignment.
+  let baseStartMax = start.max;
+  let baseEndMin = end.min;
+  let appliedStartMax = start.max;
+  let appliedEndMin = end.min;
+
+  /** Adopt any author bound that diverged from what the link last applied. */
+  const adoptAuthorBounds = () => {
+    if (end.min !== appliedEndMin) baseEndMin = end.min;
+    if (start.max !== appliedStartMax) baseStartMax = start.max;
+  };
 
   const sync = () => {
+    adoptAuthorBounds();
     const startValue = typeof start.value === "string" && isDate(start.value) ? start.value : "";
     const endValue = typeof end.value === "string" && isDate(end.value) ? end.value : "";
     end.min = later(baseEndMin, startValue);
     start.max = earlier(baseStartMax, endValue);
+    appliedEndMin = end.min;
+    appliedStartMax = start.max;
     void start.validate();
     void end.validate();
   };
@@ -278,7 +342,10 @@ export function linkDateRange(start, end) {
   return () => {
     start.removeEventListener("valuechange", sync);
     end.removeEventListener("valuechange", sync);
-    start.max = baseStartMax;
-    end.min = baseEndMin;
+    // Restore the author bases only where the bound is still the link's own
+    // value; an author change since the last sync stays in place.
+    adoptAuthorBounds();
+    if (start.max === appliedStartMax) start.max = baseStartMax;
+    if (end.min === appliedEndMin) end.min = baseEndMin;
   };
 }

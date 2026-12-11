@@ -232,7 +232,111 @@ test("#9 a stale load cleanup cannot clear a newer same-month load", async ({ pa
   expect(state).toEqual({ callsBeforeSettle: 2, ok: true });
 });
 
-test("#10 a stale range validate writes no validity after reconnect", async ({ page }) => {
+test("#10 disabling the field during a pending user commit drops the commit", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.value = "";
+    picker.calendar.display = "2026-09";
+    window.__events.length = 0;
+    const input = document.getElementById("life-single-input");
+    input.value = "2026-09-06";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    picker.source = window.__source;
+    // User commit (blur) suspends on the gated source.
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
+    input.disabled = true;
+  });
+  await settle(page);
+  const state = await snapshotSingle(page);
+  expect(state).toMatchObject({ value: "", hidden: "" });
+  expect(state.events).toEqual([]);
+});
+
+test("#11 explicit validate() still applies on a readonly field", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.value = "";
+    picker.calendar.display = "2026-09";
+    window.__events.length = 0;
+    const input = document.getElementById("life-single-input");
+    input.value = "2026-09-06";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    picker.source = window.__source;
+    input.readOnly = true;
+    void picker.validate();
+  });
+  await settle(page);
+  await expect
+    .poll(() => page.evaluate(() => document.getElementById("life-single").value))
+    .toBe("2026-09-06");
+  const state = await snapshotSingle(page);
+  expect(state).toMatchObject({ hidden: "2026-09-06", valid: true });
+  expect(state.events).toEqual([["valuechange", "2026-09-06"]]);
+});
+
+test("#12 teardown restores native fallback: validity, placeholder and inputmode", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    picker.value = "";
+    input.value = "not-a-date";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const during = { valid: input.checkValidity(), placeholder: input.getAttribute("placeholder") };
+    picker.remove();
+    return {
+      during,
+      after: {
+        valid: input.checkValidity(),
+        message: input.validationMessage,
+        placeholder: input.getAttribute("placeholder"),
+        inputmode: input.getAttribute("inputmode"),
+        name: input.getAttribute("name"),
+      },
+    };
+  });
+  expect(state.during.valid).toBe(false);
+  expect(state.after.valid).toBe(true);
+  expect(state.after.message).toBe("");
+  expect(state.after.placeholder).toBeNull();
+  expect(state.after.inputmode).toBeNull();
+  expect(state.after.name).toBe("single");
+});
+
+test("#13 resetting only the end bound's form restores only that bound", async ({ page }) => {
+  await page.evaluate(async () => {
+    const picker = document.getElementById("life-range");
+    window.__events.length = 0;
+    picker.range = { start: "2026-09-10", end: "2026-09-25" };
+    // Move the end field into the other form, then reset that form.
+    document.getElementById("life-end").setAttribute("form", "single-form");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    document.getElementById("life-reset").click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  const state = await snapshotRange(page);
+  expect(state.range).toEqual({ start: "2026-09-10", end: "2026-09-15" });
+  expect(state.texts[1]).toBe("2026-09-15");
+  expect(state.hidden).toEqual(["2026-09-10", "2026-09-15"]);
+});
+
+test("#14 a cancelled reset restores no range bound", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.getElementById("life-range");
+    picker.range = { start: "2026-09-10", end: "2026-09-25" };
+    document.getElementById("life-end").value = "25/09/2026";
+    const form = document.getElementById("range-form");
+    form.addEventListener("reset", (event) => event.preventDefault(), { once: true });
+    document.getElementById("life-range-reset").click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return { range: picker.range, endText: document.getElementById("life-end").value };
+  });
+  expect(state.range).toEqual({ start: "2026-09-10", end: "2026-09-25" });
+  expect(state.endText).toBe("25/09/2026");
+});
+
+test("#15 a stale range validate writes no validity after reconnect", async ({ page }) => {
   const state = await page.evaluate(async () => {
     const picker = document.getElementById("life-range");
     const start = document.getElementById("life-start");

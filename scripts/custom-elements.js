@@ -130,7 +130,9 @@ function extractEvents(source) {
  */
 function extractCssProperties(css) {
   const block = css.match(CSS_PROPERTY_SELECTOR);
-  if (!block) return [];
+  // The token block is load-bearing public surface: a reformatted block that
+  // stops matching must fail loudly instead of shipping an empty manifest.
+  if (!block) throw new Error("CSS custom property token block not found in src/date-picker.css");
   const names = [];
   for (const match of block[1].matchAll(/(--dp-[a-z][\w-]*)/g)) {
     if (!names.includes(match[1])) names.push(match[1]);
@@ -172,6 +174,15 @@ async function main() {
   const cssSource = await read("src/date-picker.css");
 
   const cssProperties = extractCssProperties(cssSource);
+  if (!cssProperties.length)
+    throw new Error("No --dp-* custom properties extracted from src/date-picker.css");
+  for (const [label, source] of [
+    ["DateCalendarElement", calendarSource],
+    ["DatePickerElement", pickerSource],
+  ]) {
+    if (!extractAttributes(source).length) throw new Error(`${label}: no observedAttributes extracted`);
+    if (!extractEvents(source).length) throw new Error(`${label}: no events extracted`);
+  }
 
   const manifest = {
     schemaVersion: SCHEMA_VERSION,

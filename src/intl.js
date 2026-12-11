@@ -1,4 +1,4 @@
-import { isDate, normalizeFirstDay, parseDate, toIntlDate, toISODate } from "./date.js";
+import { isDate, normalizeFirstDay, toIntlDate, toISODate } from "./date.js";
 import { createDateMask } from "./date-mask.js";
 
 const BIDI = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g;
@@ -7,6 +7,10 @@ const BIDI = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g;
 const dateFormatters = new Map();
 /** @type {Map<string, Map<string, string>>} */
 const digitMaps = new Map();
+/** @type {Map<string, string[]>} */
+const monthNameCache = new Map();
+/** @type {Map<string, string[]>} */
+const weekdayNameCache = new Map();
 
 /**
  * Bound retained locales/options even when an application cycles through many.
@@ -122,10 +126,16 @@ export function monthYearOrder(locale = "") {
 /** @param {string} [locale] @param {"long"|"short"} [style] */
 export function monthNames(locale = "", style = "long") {
   const resolved = resolveLocale(locale);
-  const formatter = dateFormatter(resolved, { calendar: "gregory", month: style, timeZone: "UTC" });
-  return Array.from({ length: 12 }, (_, index) =>
-    formatter.format(toIntlDate(`2026-${String(index + 1).padStart(2, "0")}-15`)),
-  );
+  // A render recomputes these 12 names every time; cache per locale+style
+  // (bounded like the formatter cache) and hand out a copy.
+  return [
+    ...cached(monthNameCache, `${resolved}|${style}`, () => {
+      const formatter = dateFormatter(resolved, { calendar: "gregory", month: style, timeZone: "UTC" });
+      return Array.from({ length: 12 }, (_, index) =>
+        formatter.format(toIntlDate(`2026-${String(index + 1).padStart(2, "0")}-15`)),
+      );
+    }),
+  ];
 }
 
 /**
@@ -135,19 +145,23 @@ export function monthNames(locale = "", style = "long") {
  */
 export function weekdayNames(locale = "", firstDay = 1, style = "short") {
   const resolved = resolveLocale(locale);
-  const formatter = dateFormatter(resolved, {
-    calendar: "gregory",
-    weekday: style,
-    timeZone: "UTC",
-  });
   const normalized = normalizeFirstDay(firstDay);
-  // 2026-01-04 is a Sunday.
-  const sunday = toIntlDate("2026-01-04");
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(sunday);
-    date.setUTCDate(sunday.getUTCDate() + ((normalized + index) % 7));
-    return formatter.format(date);
-  });
+  return [
+    ...cached(weekdayNameCache, `${resolved}|${normalized}|${style}`, () => {
+      const formatter = dateFormatter(resolved, {
+        calendar: "gregory",
+        weekday: style,
+        timeZone: "UTC",
+      });
+      // 2026-01-04 is a Sunday.
+      const sunday = toIntlDate("2026-01-04");
+      return Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(sunday);
+        date.setUTCDate(sunday.getUTCDate() + ((normalized + index) % 7));
+        return formatter.format(date);
+      });
+    }),
+  ];
 }
 
 /** @param {string} value */
@@ -251,7 +265,24 @@ export function createDateAdapter(locale = "") {
     /** @param {string} value */
     format(value) {
       if (!isDate(value)) return "";
-      return formatter.format(toIntlDate(value));
+      // Normal fast path: four-digit years need no part surgery.
+      if (value >= "1000-01-01") return formatter.format(toIntlDate(value));
+      // Intl emits unpadded years ("999", "6"), but the parser contract is a
+      // four-digit year. Pad only the year part, in the locale's own digits,
+      // so format() output always round-trips through parse().
+      return formatter
+        .formatToParts(toIntlDate(value))
+        .map((part) => {
+          if (part.type !== "year") return part.value;
+          const year = Number(normalizeDigits(part.value, resolved, { trim: false }));
+          if (!Number.isInteger(year) || year < 1 || year > 9999) return part.value;
+          return String(year)
+            .padStart(4, "0")
+            .split("")
+            .map((digit) => localDigits.get(digit) ?? digit)
+            .join("");
+        })
+        .join("");
     },
     /** @param {string} text @returns {string} */
     parse(text) {
@@ -272,9 +303,4 @@ export function createDateAdapter(locale = "") {
       }
     },
   };
-}
-
-/** @param {string} value */
-export function dateParts(value) {
-  return parseDate(value);
 }
