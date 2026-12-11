@@ -1479,7 +1479,7 @@
     }
     _canStepMonth(amount) {
       const target = stepMonthKey(this.display, amount);
-      if (target === null)
+      if (target === null || clampDisplayMonth(target, this.firstDay) === this.display)
         return false;
       if (amount < 0)
         return !this.min || target >= monthKey(this.min);
@@ -3577,10 +3577,7 @@
       if (which && this._orderTags.has(index))
         return;
       const answer = field.canonical ? this._availabilityOf(field.canonical) : null;
-      if (answer?.status === "disabled")
-        field.setValidity(answer.message, { announce: true });
-      else if (field.input.validity.customError)
-        field.setValidity("");
+      field.setValidity(answer?.status === "disabled" ? answer.message : "", { announce: true });
     }
     _revalidateCurrent(failed) {
       for (const entry of this._fieldEntries()) {

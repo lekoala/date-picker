@@ -489,8 +489,9 @@ date-picker[range] > .dp-picker-button[data-endpoint="end"] {
   }
 
   /* Native disabled buttons get GrayText from the browser; aria-disabled
-     month buttons have to ask for it. */
-  .dp-nav[aria-disabled="true"] {
+     month buttons of the default skin have to ask for it. Author navigation
+     classes own their skin (D7). */
+  .dp-nav.dp-skin[aria-disabled="true"] {
     color: GrayText;
   }
 }

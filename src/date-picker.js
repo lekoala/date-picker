@@ -1353,12 +1353,9 @@ export class DatePickerElement extends HTMLElement {
     if (field.status !== "clean" || field.input.matches(":disabled")) return;
     if (which && this._orderTags.has(index)) return;
     const answer = field.canonical ? this._availabilityOf(field.canonical) : null;
-    if (answer?.status === "disabled") field.setValidity(answer.message, { announce: true });
-    // On a clean field outside a range order error, the only custom validity
-    // is a refusal from an earlier recheck: clear it once the value is
-    // accepted again. Without one, leave aria-invalid alone, so an authored
-    // one (a server-side error) stays until the first commit.
-    else if (field.input.validity.customError) field.setValidity("");
+    // The picker owns validity and aria-invalid from connect (§11.4): the
+    // current answer overwrites whatever was there.
+    field.setValidity(answer?.status === "disabled" ? answer.message : "", { announce: true });
   }
 
   /**

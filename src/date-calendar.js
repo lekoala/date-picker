@@ -728,7 +728,9 @@ export class DateCalendarElement extends HTMLElement {
    * @param {number} amount */
   _canStepMonth(amount) {
     const target = stepMonthKey(this.display, amount);
-    if (target === null) return false;
+    // A month the display would clamp back (a Monday-first December 9999
+    // cannot be rendered) is not a step either.
+    if (target === null || clampDisplayMonth(target, this.firstDay) === this.display) return false;
     if (amount < 0) return !this.min || target >= monthKey(this.min);
     return !this.max || target <= monthKey(this.max);
   }

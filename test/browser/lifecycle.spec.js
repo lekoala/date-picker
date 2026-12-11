@@ -612,7 +612,7 @@ test("#23 an unparsable authored value is kept as a draft and judged by the conn
     };
   });
   // Kept like typed text, then committed by the connection validation: no
-  // ISO, the gate holds and the failure is announced (a server-rendered error).
+  // ISO, the gate holds and the failure is announced.
   expect(state.connected).toEqual({
     text: "garbage",
     value: "",
@@ -680,4 +680,18 @@ test("#24 a value assigned by a valuechange listener is the last word after a gr
     calendar: "2026-09-25",
     selected: ["2026-09-25"],
   });
+});
+
+test("#25 the picker owns aria-invalid from connect", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.createElement("date-picker");
+    picker.setAttribute("locale", "en-CA");
+    picker.innerHTML = '<input name="owned" value="2026-09-12" aria-invalid="true">';
+    document.getElementById("single-form").append(picker);
+    await picker.validate();
+    const input = picker.querySelector("input:not([type=hidden])");
+    return { ariaInvalid: input.getAttribute("aria-invalid"), valid: input.checkValidity() };
+  });
+  // A valid value: the authored marker is replaced by the picker's own state.
+  expect(state).toEqual({ ariaInvalid: null, valid: true });
 });

@@ -219,7 +219,7 @@ Loading source data is the only asynchronous work. A load writes availability in
 | disabled | the resolved state is disabled (`min`/`max`, `dateState`, `isDateDisabled`, source) | `dateinvalid` | invalid (`outOfRangeDate` / `unavailableDate`) |
 | unknown | a source is set, no known constraint refuses the date, and its month is not loaded (loading, failed or cancelled) | ignored, nothing is emitted; a user pick requests the month's load | **pending** |
 
-Known constraints decide first: a date outside `min`/`max`, or refused by `dateState`/`isDateDisabled`, is disabled at once and requests no load. Unknown is a property of a date, not of the component: while one month loads, the dates of months already loaded stay selectable.
+Known constraints decide first: a date outside `min`/`max`, or refused by `dateState`/`isDateDisabled`, is disabled at once, without waiting for a load (moving the display to its month still loads that month for display). Unknown is a property of a date, not of the component: while one month loads, the dates of months already loaded stay selectable.
 
 Who provided a value decides what an unknown date means:
 
@@ -247,6 +247,8 @@ When a load ends (`dateloadend` or `dateloaderror`), the picker revalidates the 
 Revalidation reads availability; it never requests a load. Only a user action requests one (a typed commit, a pick on an unknown day) or `validate()`, so a failing source cannot cause a retry loop, and a click after a failed load is how the user retries. A pick that requested a load is never replayed when the load ends.
 
 A draft stops being pending as soon as it is edited, replaced by a programmatic `value`/`range`, restored by a form reset, or torn down. Nothing remembers it: the load that ends later only finds the current state.
+
+Known limitation: a pending draft whose load no longer runs stays pending, because revalidation never requests a load. This happens when the load is cancelled by navigating to another month, when it fails or ends while the field is disabled (re-enabling a `<fieldset>` is not observed), or for a date the calendar cannot display (`9999-12-31` in a Monday-first grid). The field keeps reporting `checkingDate` until its next commit (blur, `change`) or `validate()`, which requests the month again.
 
 `validate()` is the one public operation that waits, and it waits without deciding. It commits every field the user edited synchronously (an untouched application value is not re-committed, so it keeps its hidden ISO), requests the loads of every date still unknown one month at a time (the calendar runs one load at a time; a range may need two), awaits them, then re-runs the same synchronous revalidation as a load end and resolves with native validity. Nothing decided before the wait is applied after it; if the picker was disconnected meanwhile, it only reads native validity.
 
@@ -324,7 +326,7 @@ Disconnect is teardown. It guarantees a working native field, not a restoration 
 - what the component added at connect is removed (`role`, the `aria-*` it set, a generated `placeholder`, `inputmode` or `maxlength`), and the authored `aria-describedby` is restored;
 - custom validity and `aria-invalid` are cleared, so a component error never blocks the native form.
 
-While enhanced, the picker owns custom validity and `aria-invalid` on its date inputs: each commit and revalidation overwrites them. Application rules about which dates are acceptable belong in `isDateDisabled`, `dateState` or the source, which report through `unavailableDate`. An authored `aria-invalid` (a server-side error) stays until the first commit.
+While enhanced, the picker owns custom validity and `aria-invalid` on its date inputs: each commit and revalidation overwrites them. Application rules about which dates are acceptable belong in `isDateDisabled`, `dateState` or the source, which report through `unavailableDate`. Ownership starts at connect: an `aria-invalid` present in the HTML is replaced by the picker's own state.
 
 Changes made to those attributes while enhanced or detached are not tracked.
 

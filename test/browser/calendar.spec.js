@@ -724,6 +724,32 @@ test("a month button reaching its bound keeps focus and becomes inert", async ({
   await expect(next).toHaveCSS("cursor", "not-allowed");
 });
 
+test("forced colors grey out an unavailable default-skin month button", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "forced-colors assertions follow the Chromium capture pipeline");
+  await page.emulateMedia({ forcedColors: "active" });
+  const calendar = page.locator("#constrained");
+  await calendar.evaluate((element) => {
+    element.min = "2026-08-01";
+    element.max = "2026-09-30";
+    element.display = "2026-09";
+  });
+  const prev = page.locator("#constrained .dp-prev");
+  const next = page.locator("#constrained .dp-next");
+  await expect(next).toHaveAttribute("aria-disabled", "true");
+  await expect(prev).not.toHaveAttribute("aria-disabled", /.*/);
+  const enabled = await prev.evaluate((element) => getComputedStyle(element).color);
+  const grey = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "GrayText";
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  expect(enabled).not.toBe(grey);
+  await expect(next).toHaveCSS("color", grey);
+});
+
 test("weekends can be disabled without disappearing from keyboard navigation", async ({ page }) => {
   const saturday = page.locator('#constrained .dp-day[data-date="2026-09-05"]');
   await expect(saturday).toHaveAttribute("aria-disabled", "true");
@@ -1049,6 +1075,25 @@ test("fixed weeks at December 9999 keep full valid rows without padding past the
   expect(result.roving).toBe(1);
   expect(result.value).toBe("9999-12-10");
   expect(result.display).toBe("9999-12");
+});
+
+test("Next is unavailable when the next month cannot be rendered", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const calendar = document.createElement("date-calendar");
+    calendar.firstDay = 1;
+    calendar.display = "9999-10";
+    document.body.append(calendar);
+    const next = calendar.querySelector(".dp-next");
+    const october = next.getAttribute("aria-disabled");
+    calendar.nextMonth();
+    const display = calendar.display;
+    // A Monday-first December 9999 would need days past 9999-12-31: the
+    // display clamps it back to November, so Next cannot move from there.
+    const november = calendar.querySelector(".dp-next").getAttribute("aria-disabled");
+    calendar.nextMonth();
+    return { october, display, november, after: calendar.display };
+  });
+  expect(result).toEqual({ october: null, display: "9999-11", november: "true", after: "9999-11" });
 });
 
 test("the year input accepts 9999 and clamps an unrenderable December", async ({ page }) => {

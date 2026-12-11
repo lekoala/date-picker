@@ -152,6 +152,11 @@ test("forced colors preserve the host skin and focus ring", async ({ page, brows
   await expect(month).toHaveCSS("outline-width", "3px");
   await expect(month).toHaveCSS("outline-offset", "2px");
   await expect(page.locator(".dp-calendar-header .dp-skin")).toHaveCount(0);
+  // The unavailable Previous button (display at min) keeps the host colour.
+  const prev = page.locator(".dp-prev");
+  await expect(prev).toHaveAttribute("aria-disabled", "true");
+  const hostColor = await month.evaluate((element) => getComputedStyle(element).color);
+  await expect(prev).toHaveCSS("color", hostColor);
 });
 
 test("global defaults and picker overrides reach single and shared range calendars", async ({ page }) => {
