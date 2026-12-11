@@ -1546,7 +1546,9 @@ export class DatePickerElement extends HTMLElement {
    * Run one operation (§11.2): every state change and projection inside
    * `work` happens first, then its notifications are dispatched in order.
    * Nothing from the operation runs after them, so a listener's write is the
-   * last word. A nested call joins the running operation.
+   * last word: a queued notification that carries a value no longer current
+   * (a listener assigned another one, and notified it) is dropped. A nested
+   * call joins the running operation.
    * @param {() => void} work
    */
   _operate(work) {
@@ -1562,7 +1564,20 @@ export class DatePickerElement extends HTMLElement {
     } finally {
       this._notifications = null;
     }
-    for (const [target, event] of queue) target.dispatchEvent(event);
+    for (const [target, event] of queue) if (this._isCurrent(event)) target.dispatchEvent(event);
+  }
+
+  /** Whether a queued notification still describes the current state. Only
+   * `valuechange`/`rangechange` carry a value; `input`/`change` listeners read
+   * the field itself. @param {Event} event */
+  _isCurrent(event) {
+    if (!(event instanceof CustomEvent)) return true;
+    if (event.type === "valuechange") return event.detail.value === this._value;
+    if (event.type === "rangechange") {
+      const range = this._range?.range;
+      return Boolean(range && range.start === event.detail.start && range.end === event.detail.end);
+    }
+    return true;
   }
 
   /** Dispatch a notification now, or after the running operation.

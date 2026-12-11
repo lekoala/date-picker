@@ -3725,7 +3725,19 @@
         this._notifications = null;
       }
       for (const [target, event] of queue)
-        target.dispatchEvent(event);
+        if (this._isCurrent(event))
+          target.dispatchEvent(event);
+    }
+    _isCurrent(event) {
+      if (!(event instanceof CustomEvent))
+        return true;
+      if (event.type === "valuechange")
+        return event.detail.value === this._value;
+      if (event.type === "rangechange") {
+        const range = this._range?.range;
+        return Boolean(range && range.start === event.detail.start && range.end === event.detail.end);
+      }
+      return true;
     }
     _notify(target, event) {
       if (this._notifications)

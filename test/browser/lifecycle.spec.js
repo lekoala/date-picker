@@ -802,3 +802,64 @@ test("#29 a typed range commit reports its order error before notifying", async 
   });
   expect(state.seen).toEqual({ valid: false, message: state.expected });
 });
+
+test("#30 a close listener's value write is the last valuechange", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.calendar.display = "2026-09";
+    window.__values = [];
+    picker.addEventListener("valuechange", (event) => window.__values.push(event.detail.value));
+    picker.addEventListener(
+      "close",
+      () => {
+        picker.value = "2026-09-21";
+      },
+      { once: true },
+    );
+    picker.show();
+  });
+  await page.click('#life-single .dp-day[data-date="2026-09-20"]');
+  const state = await page.evaluate(() => ({
+    values: window.__values,
+    value: document.getElementById("life-single").value,
+  }));
+  // The pick's notification is superseded by the listener's write: never
+  // dispatched after it.
+  expect(state.value).toBe("2026-09-21");
+  expect(state.values).toEqual(["2026-09-21"]);
+});
+
+test("#31 a close listener's range write is the last rangechange", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    picker.range = { start: "", end: "" };
+    window.__ranges = [];
+    picker.addEventListener("rangechange", (event) =>
+      window.__ranges.push([event.detail.start, event.detail.end]),
+    );
+    picker.show({ endpoint: "start" });
+    picker.calendar.display = "2026-09";
+  });
+  await page.click('#life-range .dp-day[data-date="2026-09-12"]');
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    picker.addEventListener(
+      "close",
+      () => {
+        picker.range = { start: "2026-09-01", end: "2026-09-02" };
+      },
+      { once: true },
+    );
+  });
+  await page.click('#life-range .dp-day[data-date="2026-09-18"]');
+  const state = await page.evaluate(() => ({
+    ranges: window.__ranges,
+    range: document.getElementById("life-range").range,
+  }));
+  expect(state.range).toEqual({ start: "2026-09-01", end: "2026-09-02" });
+  expect(state.ranges.at(-1)).toEqual(["2026-09-01", "2026-09-02"]);
+  expect(state.ranges).toEqual([
+    ["2026-09-12", ""],
+    ["2026-09-01", "2026-09-02"],
+  ]);
+});
