@@ -208,7 +208,7 @@ Do not add a plugin system to solve a one-off rendering need.
 
 ## 11. Contract: commits, events, supported usage
 
-This section is the contract audits are judged against. It is deliberately small. Anything not listed as supported carries no guarantee: a defect that needs it is answered by "do not do that" or "disconnect and reconnect", not by a new guard.
+This section is the contract audits are judged against. It applies the component principles listed in `AGENTS.md` (closed contract, synchronous mutations, pure projections, stable DOM, final notifications). It is deliberately small. Anything not listed as supported carries no guarantee: a defect that needs it is answered by "do not do that" or "disconnect and reconnect", not by a new guard.
 
 ### 11.1 Commits are synchronous
 
