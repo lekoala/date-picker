@@ -961,6 +961,43 @@ test("a live preview rewrites day labels even when the band is unchanged", async
   expect(labels.cleared).toContain("Range start");
 });
 
+test("cells live as long as their month; the header lives as long as the calendar", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const calendar = document.createElement("date-calendar");
+    calendar.display = "2026-09";
+    document.body.append(calendar);
+    const cell = () => calendar.querySelector('[data-date="2026-09-10"]');
+    const first = cell();
+    const header = [...calendar.querySelectorAll(".dp-calendar-header > *")];
+    calendar.value = "2026-09-10";
+    calendar.focusedDate = "2026-09-12";
+    calendar.highlightedRange = { start: "2026-09-10", end: "2026-09-12" };
+    calendar.render(false);
+    const sameMonth = cell() === first;
+    const roving = [...calendar.querySelectorAll('.dp-day[tabindex="0"]')].map((day) => day.dataset.date);
+    calendar.nextMonth();
+    calendar.previousMonth();
+    return {
+      sameMonth,
+      roving,
+      selected: first.getAttribute("aria-selected"),
+      newMonth: cell() !== first,
+      header: [...calendar.querySelectorAll(".dp-calendar-header > *")].every(
+        (node, i) => node === header[i],
+      ),
+    };
+  });
+  // Value, focus, band and re-render patch the same cells; another month
+  // gets new cells, so a keyboard move there focuses a new node.
+  expect(result).toEqual({
+    sameMonth: true,
+    roving: ["2026-09-12"],
+    selected: "true",
+    newMonth: true,
+    header: true,
+  });
+});
+
 test("range previews reuse rendered state while explicit renders and activation read fresh state", async ({
   page,
 }) => {

@@ -41,6 +41,7 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 
 ### Changed
 
+- `<date-calendar>` keeps its DOM: the live heading, the header controls and the grid table are built once, day cells are rebuilt only when the month changes, and value, focus, band and preview updates patch only the attributes that changed. Focus on the month select, year input and month buttons survives every render. The rendered anatomy stays internal (D3).
 - `DateRangeController` gains `setBound`/`setPair`/`displayableRange` as its single write/projection surface; the picker delegates to them instead of writing range state directly.
 - Distribution hygiene: generated declarations no longer ship the orphaned `session.d.ts`, the unreachable `dateParts` export is removed, and the unused `temporal-polyfill` dev dependency is dropped (the demo calendar bundle carries its own).
 - The CSS minifier is now string-aware (quoted `content`/`url()` values survive verbatim), and the manifest/type generators fail loudly when their expected source shapes stop matching.

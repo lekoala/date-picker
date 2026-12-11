@@ -198,8 +198,11 @@ Expected homes:
 - locale parsing/formatting → `intl.js`;
 - locale entry mask (pure digit/caret projection) → `date-mask.js`;
 - state transitions → `calendar-model.js`;
+- what a day cell shows (attributes, accessible name) → `day-view.js`;
 - payload normalization/fetch adapter → `source.js`;
 - start/end relationship → `date-range.js`.
+
+Rendering has one projection path. The calendar builds its skeleton once (live heading, header controls, table) and owns it for its whole life (§11.3): it is never checked or repaired. `render()` resolves every visible day's state, calls `renderDay`, then paints; a value, focus, band or preview change only paints, reusing those states. Painting applies the pure `dayView(date, state, context)` to every cell and writes only the attributes that changed, so a repeated preview writes nothing. Day cells are rebuilt only when the grid shows other dates (a month change): a cell keeps its date for life, so a keyboard move to another month focuses a new cell and is announced, while header controls keep their focus across every render.
 
 Do not add a plugin system to solve a one-off rendering need.
 

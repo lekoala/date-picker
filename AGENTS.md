@@ -48,6 +48,7 @@ Keep pure logic out of custom element classes:
 - `intl.js` — formatting/parsing;
 - `date-mask.js` — locale entry mask (pure digit/caret projection);
 - `calendar-model.js` — state transitions;
+- `day-view.js` — pure day-cell projection (`dayView`: attributes and accessible name);
 - `source.js` — source normalization/fetch adapter;
 - `date-range.js` — cross-picker relationship + range state machine;
 - `date-field.js` — single editable field ownership (input, hidden ISO, text commit);

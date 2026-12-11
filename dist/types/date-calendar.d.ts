@@ -169,6 +169,11 @@ export declare class DateCalendarElement extends HTMLElement {
      * @param {string} date @returns {boolean}
      */
     activateDate(date: string): boolean;
-    /** @public @param {boolean} [load] */
+    /**
+     * Full projection: re-resolve every visible day's state (`dateState`,
+     * `isDateDisabled`, source), call `renderDay`, then paint. Lighter updates
+     * (value, focus, band) only paint, reusing the resolved states.
+     * @public @param {boolean} [load]
+     */
     render(load?: boolean): void;
 }

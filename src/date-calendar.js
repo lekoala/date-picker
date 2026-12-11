@@ -21,15 +21,9 @@ import {
   stepMonthKey,
   todayISO,
 } from "./date.js";
-import { normalizeRange, rangePosition } from "./date-range.js";
-import {
-  formatLongDate,
-  formatMonthYear,
-  monthNames,
-  monthYearOrder,
-  resolveLocale,
-  weekdayNames,
-} from "./intl.js";
+import { normalizeRange } from "./date-range.js";
+import { dayView } from "./day-view.js";
+import { formatMonthYear, monthNames, monthYearOrder, resolveLocale, weekdayNames } from "./intl.js";
 import { getDefaultMessages, setDefaultMessages, subscribeDefaultMessages } from "./messages.js";
 import { createSession, guard } from "./session.js";
 import { normalizeDateStates } from "./source.js";
@@ -57,37 +51,6 @@ function parseFirstDay(value) {
 /** @param {string} month */
 function yearOf(month) {
   return Number(month.slice(0, 4));
-}
-
-/**
- * Band attributes for one day position. Markup and in-place band updates read
- * the same map, so the two paths cannot disagree about a cell's state.
- * @param {"" | "start" | "in" | "end" | "single"} position
- * @returns {Record<string, boolean>}
- */
-function rangeAttributeMap(position) {
-  return {
-    "data-range-start": position === "start" || position === "single",
-    "data-range-end": position === "end" || position === "single",
-    "data-in-range": position === "in",
-  };
-}
-
-/** @param {"" | "start" | "in" | "end" | "single"} position */
-function rangeAttributes(position) {
-  return Object.entries(rangeAttributeMap(position))
-    .filter(([, on]) => on)
-    .map(([name]) => ` ${name}="true"`)
-    .join("");
-}
-
-/** @param {"" | "start" | "in" | "end" | "single"} position */
-function rangeLabelKey(position) {
-  if (position === "single") return "rangeSingle";
-  if (position === "start") return "rangeStart";
-  if (position === "end") return "rangeEnd";
-  if (position === "in") return "rangeInRange";
-  return "";
 }
 
 /**
@@ -151,10 +114,16 @@ export class DateCalendarElement extends HTMLElement {
     /** @type {AbortController | null} */
     this._session = null;
     this._rendering = false;
-    /** Persistent live heading; render() updates its text after it is attached. @type {HTMLHeadingElement | null} */
-    this._heading = null;
-    /** Replaceable visual subtree kept separate from the persistent live heading. @type {HTMLDivElement | null} */
-    this._renderRoot = null;
+    /**
+     * Stable skeleton, built once by _build() and owned by the component for
+     * its whole life (§11.3): it is projected, never checked or repaired.
+     * @type {{heading: HTMLHeadingElement, header: HTMLElement, monthLabel: HTMLLabelElement,
+     *   month: HTMLSelectElement, yearLabel: HTMLLabelElement, year: HTMLInputElement,
+     *   prev: HTMLButtonElement, next: HTMLButtonElement, head: HTMLElement, body: HTMLElement} | null}
+     */
+    this._dom = null;
+    /** Dates of the rendered grid rows (first date, week count, week numbers). */
+    this._gridKey = "";
     /** @type {DateSource | null} */
     this._source = null;
     /** Host composition hook, called synchronously after an accepted
@@ -176,12 +145,6 @@ export class DateCalendarElement extends HTMLElement {
     this._isDateDisabled = null;
     /** @type {DateRange} */
     this._highlightedRange = { start: "", end: "" };
-    // Bounds and preview flag the cells were last painted with. The preview
-    // flag changes the accessible names (a proposal drops the committed
-    // range-start/range-end suffix), so a repaint is due when either changes.
-    /** @type {DateRange} */
-    this._paintedRange = { start: "", end: "" };
-    this._paintedPreview = false;
     /** @type {Map<string, DateState>} States of the current rendered grid. */
     this._renderedStates = new Map();
     /** @type {typeof import("./messages.js").DEFAULT_MESSAGES | null} */
@@ -410,18 +373,10 @@ export class DateCalendarElement extends HTMLElement {
   }
 
   set highlightedRange(value) {
-    const next = normalizeRange(value);
-    const preview = this.hasAttribute("data-range-preview");
-    // Repaint when the preview mode changed even if the bounds are identical:
-    // entering/leaving a preview rewrites every cell's accessible name.
-    if (
-      next.start === this._paintedRange.start &&
-      next.end === this._paintedRange.end &&
-      preview === this._paintedPreview
-    )
-      return;
-    this._highlightedRange = next;
-    if (this._connected) this._updateRangeDom();
+    this._highlightedRange = normalizeRange(value);
+    // Presentation over the same grid: a band never rebuilds it, so a live
+    // preview keeps the renderDay() nodes and the roving focus.
+    if (this._connected) this._paint();
   }
 
   /** @public */
@@ -561,21 +516,6 @@ export class DateCalendarElement extends HTMLElement {
       firstDay: this.firstDay,
       fixedWeeks: this.fixedWeeks,
     });
-  }
-
-  /** @param {HTMLElement} element @returns {string} */
-  _focusTargetKey(element) {
-    if (element.matches(".dp-month-select, .dp-year-input") && element.id) {
-      return `#${CSS.escape(element.id)}`;
-    }
-    if (element.matches(".dp-nav[data-calendar-action]")) {
-      return `.dp-nav[data-calendar-action="${CSS.escape(element.dataset.calendarAction || "")}"]`;
-    }
-    if (element.matches(".dp-day[data-date]")) {
-      const date = element.getAttribute("data-date") || "";
-      if (isDate(date)) return `.dp-day[data-date="${date}"]`;
-    }
-    return "";
   }
 
   /** @param {string} [display] */
@@ -748,104 +688,11 @@ export class DateCalendarElement extends HTMLElement {
       if (this._connected) this.render();
       this._emitDisplayChange();
     } else if (this._connected && previousFocused !== this._model.focused) {
-      // Same month: no full render, just move the roving tabindex.
-      this._moveFocusDom(previousFocused, this._model.focused, moveFocus);
+      // Same month: no full render, the roving tab stop moves with the paint.
+      this._paint();
+      if (moveFocus) this.focusGrid();
     }
     if (moveFocus) this._queueFocus(() => this.focusGrid());
-  }
-
-  /** @param {string} previous @param {string} next @param {boolean} [moveFocus] */
-  _moveFocusDom(previous, next, moveFocus = true) {
-    const prevCell = previous ? this.querySelector(`.dp-day[data-date="${CSS.escape(previous)}"]`) : null;
-    const nextCell = this.querySelector(`.dp-day[data-date="${CSS.escape(next)}"]`);
-    if (prevCell instanceof HTMLElement) prevCell.tabIndex = -1;
-    if (nextCell instanceof HTMLElement) {
-      nextCell.tabIndex = 0;
-      if (moveFocus) nextCell.focus();
-    } else if (moveFocus) {
-      this.focusGrid();
-    }
-  }
-
-  /** Leave exactly one roving tab stop, on `date`'s cell when rendered.
-   * @param {string} date */
-  _syncRovingDom(date) {
-    for (const cell of this.querySelectorAll('.dp-day[tabindex="0"]')) {
-      if (cell instanceof HTMLElement && cell.dataset.date !== date) cell.tabIndex = -1;
-    }
-    const cell = this.querySelector(`.dp-day[data-date="${CSS.escape(date)}"]`);
-    if (cell instanceof HTMLElement) cell.tabIndex = 0;
-  }
-
-  /** @param {string} previousValue @param {string} nextValue */
-  _moveSelectionDom(previousValue, nextValue) {
-    if (previousValue) {
-      const prev = this.querySelector(`.dp-day[data-date="${CSS.escape(previousValue)}"]`);
-      if (prev instanceof HTMLElement) {
-        prev.removeAttribute("data-selected");
-        prev.removeAttribute("aria-selected");
-      }
-    }
-    if (nextValue) {
-      const next = this.querySelector(`.dp-day[data-date="${CSS.escape(nextValue)}"]`);
-      if (next instanceof HTMLElement) {
-        next.setAttribute("data-selected", "true");
-        next.setAttribute("aria-selected", "true");
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Accessible name of one day cell. The band contribution is dropped while a
-   * preview is projected onto `highlightedRange`: a proposal must not be
-   * announced as a committed range start/end.
-   * @param {string} date @param {DateState} state
-   * @param {"" | "start" | "in" | "end" | "single"} position
-   */
-  _dayLabel(date, state, position) {
-    const rangeLabel = this.hasAttribute("data-range-preview") ? "" : rangeLabelKey(position);
-    const description = typeof state.description === "string" ? state.description : "";
-    return [
-      formatLongDate(date, this.locale),
-      description,
-      rangeLabel ? this.messages[rangeLabel] : "",
-      state.disabled ? this.messages.unavailable : "",
-    ]
-      .filter(Boolean)
-      .join(". ");
-  }
-
-  /**
-   * Repaint the range band over the cells already rendered. The band is
-   * presentation on top of the same grid, so it must never rebuild it: a full
-   * render would drop `renderDay()` nodes and fight the roving focus on every
-   * hover of a live range preview.
-   */
-  _updateRangeDom() {
-    const previousRange = this._paintedRange;
-    const previousPreview = this._paintedPreview;
-    this._paintedRange = { ...this._highlightedRange };
-    this._paintedPreview = this.hasAttribute("data-range-preview");
-    for (const cell of this.querySelectorAll(".dp-day[data-date]")) {
-      if (!(cell instanceof HTMLTableCellElement)) continue;
-      const date = cell.dataset.date || "";
-      const position = rangePosition(date, this._highlightedRange);
-      if (position === rangePosition(date, previousRange) && previousPreview === this._paintedPreview)
-        continue;
-      for (const [name, on] of Object.entries(rangeAttributeMap(position))) {
-        if (on) cell.setAttribute(name, "true");
-        else cell.removeAttribute(name);
-      }
-      // A moving preview changes only the band. Its accessible labels always
-      // omit range roles; entering/leaving preview still updates those labels.
-      if (!previousPreview || !this._paintedPreview) {
-        const state = this._renderedStates.get(date) || {};
-        const label = this._dayLabel(date, state, position);
-        if (cell.getAttribute("aria-label") !== label) cell.setAttribute("aria-label", label);
-      }
-    }
   }
 
   /** @public */
@@ -931,12 +778,11 @@ export class DateCalendarElement extends HTMLElement {
     // if it reconnected it, ended this session: the activation stops here.
     if (!accepted || !session || session.signal.aborted || this._session !== session) return false;
     if (this.selection === "single") {
-      const previousValue = this._model.value;
       this._model.setValue(date);
       this._reflect("value", date);
       // Projection before notification: paint first, then dispatch, so a
       // listener assigning a newer value renders last.
-      if (monthKey(date) === this.display) this._moveSelectionDom(previousValue, date);
+      if (monthKey(date) === this.display) this._paint();
       else this.render();
       this.dispatchEvent(new CustomEvent("datechange", { detail: { value: date }, bubbles: true }));
       this.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1003,7 +849,7 @@ export class DateCalendarElement extends HTMLElement {
     if (!isDate(date)) return;
     this._model.focused = date;
     // A pointer focuses the cell directly; keep exactly one tab stop on it.
-    this._syncRovingDom(date);
+    this._paint();
     this.dispatchEvent(
       new CustomEvent("datefocus", { detail: { date, state: this.getDateState(date) }, bubbles: true }),
     );
@@ -1052,154 +898,198 @@ export class DateCalendarElement extends HTMLElement {
     if (next) this.focusDate(this._clamp(next));
   }
 
-  /** @public @param {boolean} [load] */
+  /**
+   * Full projection: re-resolve every visible day's state (`dateState`,
+   * `isDateDisabled`, source), call `renderDay`, then paint. Lighter updates
+   * (value, focus, band) only paint, reusing the resolved states.
+   * @public @param {boolean} [load]
+   */
   render(load = true) {
     if (!this._connected) return;
+    const dom = this._dom || this._build();
+    this._renderHeader(dom);
+    this._renderGrid(dom);
+    this._paint();
+    dom.heading.textContent = formatMonthYear(`${this.display}-15`, this.locale);
+    if (load) void this._loadDisplay(this.display);
+  }
+
+  /** Build the stable skeleton, once. */
+  _build() {
+    const id = this._id;
+    const heading = document.createElement("h2");
+    heading.id = `${id}-heading`;
+    heading.className = "dp-calendar-heading dp-visually-hidden";
+    heading.setAttribute("aria-live", "polite");
+    const root = document.createElement("div");
+    root.className = "dp-calendar-render";
+    const options = Array.from(
+      { length: 12 },
+      (_, index) => `<option value="${String(index + 1).padStart(2, "0")}"></option>`,
+    ).join("");
+    root.innerHTML = `<div class="dp-calendar-shell"><div class="dp-calendar-header"><label class="dp-visually-hidden" for="${id}-month"></label><select id="${id}-month">${options}</select><label class="dp-visually-hidden" for="${id}-year"></label><input id="${id}-year" type="number" inputmode="numeric"><button type="button" data-calendar-action="previous"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg></button><button type="button" data-calendar-action="next"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg></button></div><table id="${id}-grid" class="dp-grid" role="grid" aria-labelledby="${id}-heading"><thead></thead><tbody></tbody></table></div>`;
+    this.replaceChildren(heading, root);
+    const [monthLabel, yearLabel] = root.querySelectorAll("label");
+    const [prev, next] = root.querySelectorAll("button");
+    this._dom = {
+      heading,
+      header: /** @type {HTMLElement} */ (root.querySelector(".dp-calendar-header")),
+      monthLabel,
+      month: /** @type {HTMLSelectElement} */ (root.querySelector("select")),
+      yearLabel,
+      year: /** @type {HTMLInputElement} */ (root.querySelector("input")),
+      prev,
+      next,
+      head: /** @type {HTMLElement} */ (root.querySelector("thead")),
+      body: /** @type {HTMLElement} */ (root.querySelector("tbody")),
+    };
+    return this._dom;
+  }
+
+  /** @param {NonNullable<DateCalendarElement["_dom"]>} dom */
+  _renderHeader(dom) {
     const locale = this.locale;
+    const messages = this.messages;
     const display = this.display;
-    const displayYear = yearOf(display);
-    const displayMonth = Number(display.slice(5, 7));
+    const year = yearOf(display);
+    const minMonth = this.min ? monthKey(this.min) : "";
+    const maxMonth = this.max ? monthKey(this.max) : "";
+    // Visible month/year controls follow the locale order (Intl-derived, never
+    // direction-derived); the flexible header track stays under the month
+    // select via `data-year-first`.
+    const yearFirst = monthYearOrder(locale)[0] === "year";
+    this.toggleAttribute("data-year-first", yearFirst);
+    if (dom.header.firstElementChild !== (yearFirst ? dom.yearLabel : dom.monthLabel)) {
+      // Only the year controls move: moving a node drops its focus, so a
+      // focused month select keeps it; a focused year input gets it back.
+      const yearFocused = this.ownerDocument.activeElement === dom.year;
+      if (yearFirst) dom.monthLabel.before(dom.yearLabel, dom.year);
+      else dom.month.after(dom.yearLabel, dom.year);
+      if (yearFocused) dom.year.focus();
+    }
+    const classes = this.controlClasses;
+    dom.month.className = `dp-month-select ${classes.month || "dp-skin"}`;
+    dom.year.className = `dp-year-input ${classes.year || "dp-skin"}`;
+    dom.prev.className = `dp-nav dp-prev ${classes.nav || "dp-skin"}`;
+    dom.next.className = `dp-nav dp-next ${classes.nav || "dp-skin"}`;
+    dom.monthLabel.textContent = messages.month;
+    dom.month.setAttribute("aria-label", messages.month);
+    dom.yearLabel.textContent = messages.year;
+    dom.year.setAttribute("aria-label", messages.year);
+    dom.prev.setAttribute("aria-label", messages.previousMonth);
+    dom.next.setAttribute("aria-label", messages.nextMonth);
     const names = monthNames(locale, this.monthFormat);
-    const weekdayShort = weekdayNames(locale, this.firstDay, "short");
-    const weekdayLong = weekdayNames(locale, this.firstDay, "long");
-    const weeks = this._weeks();
-    const today = todayISO();
-    const headingId = `${this._id}-heading`;
-    const gridId = `${this._id}-grid`;
-    const boundMin = this.min;
-    const boundMax = this.max;
-    const minMonth = boundMin ? monthKey(boundMin) : "";
-    const maxMonth = boundMax ? monthKey(boundMax) : "";
+    for (const [index, option] of [...dom.month.options].entries()) {
+      const key = `${String(year).padStart(4, "0")}-${option.value}`;
+      if (option.textContent !== names[index]) option.textContent = names[index];
+      option.disabled = Boolean((minMonth && key < minMonth) || (maxMonth && key > maxMonth));
+    }
+    dom.month.value = display.slice(5, 7);
+    dom.year.min = String(this.min ? yearOf(this.min) : 1);
+    dom.year.max = String(this.max ? yearOf(this.max) : 9999);
+    if (dom.year.value !== String(year)) dom.year.value = String(year);
     // aria-disabled, not native disabled: a button that reaches its bound
     // while focused keeps focus instead of dropping it on <body>.
-    const prevDisabled = !this._canStepMonth(-1);
-    const nextDisabled = !this._canStepMonth(1);
-    const minYearAttr = ` min="${this.min ? Number(this.min.slice(0, 4)) : 1}"`;
-    const maxYearAttr = ` max="${this.max ? Number(this.max.slice(0, 4)) : 9999}"`;
+    for (const [button, amount] of /** @type {const} */ ([
+      [dom.prev, -1],
+      [dom.next, 1],
+    ])) {
+      if (this._canStepMonth(amount)) button.removeAttribute("aria-disabled");
+      else button.setAttribute("aria-disabled", "true");
+    }
+  }
+
+  /**
+   * Weekday headings, then the day cells. Cells are rebuilt only when the grid
+   * shows other dates (a month change): a cell keeps its date for life, so a
+   * keyboard move to another month focuses a new cell and is announced. Then
+   * every visible day's state is resolved once and `renderDay` decorates it.
+   * @param {NonNullable<DateCalendarElement["_dom"]>} dom
+   */
+  _renderGrid(dom) {
+    const locale = this.locale;
     const showWeeks = this.showWeekNumbers && this.firstDay === 1;
+    const weekdayShort = weekdayNames(locale, this.firstDay, "short");
+    const weekdayLong = weekdayNames(locale, this.firstDay, "long");
     const weekHeader = showWeeks
       ? `<th scope="col" class="dp-week-heading" abbr="${escapeHtml(this.messages.week)}">#</th>`
       : "";
-
-    const monthOptions = names
-      .map((name, index) => {
-        const month = index + 1;
-        const key = `${String(displayYear).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
-        const disabled = (minMonth && key < minMonth) || (maxMonth && key > maxMonth);
-        return `<option value="${String(month).padStart(2, "0")}"${month === displayMonth ? " selected" : ""}${disabled ? " disabled" : ""}>${escapeHtml(name)}</option>`;
-      })
-      .join("");
-
     const dayHeaders = weekdayShort
       .map(
         (name, index) =>
           `<th scope="col" abbr="${escapeHtml(weekdayLong[index])}">${escapeHtml(name.replace(".", ""))}</th>`,
       )
       .join("");
+    const head = `<tr>${weekHeader}${dayHeaders}</tr>`;
+    if (dom.head.innerHTML !== head) dom.head.innerHTML = head;
 
+    const weeks = this._weeks();
+    const gridKey = `${weeks[0]?.[0]}/${weeks.length}/${showWeeks}`;
+    if (gridKey !== this._gridKey) {
+      const active = this.ownerDocument.activeElement;
+      const dayFocused = active instanceof HTMLElement && dom.body.contains(active);
+      this._gridKey = gridKey;
+      dom.body.innerHTML = weeks
+        .map((week) => {
+          const weekNumber = showWeeks
+            ? `<th scope="row" class="dp-week-number">${isoWeekNumber(week[0])}</th>`
+            : "";
+          const cells = week
+            .map(
+              (date) =>
+                `<td class="dp-day" data-date="${date}"><span class="dp-day-number" aria-hidden="true">${Number(date.slice(8, 10))}</span><span class="dp-day-extra" aria-hidden="true"></span></td>`,
+            )
+            .join("");
+          return `<tr>${weekNumber}${cells}</tr>`;
+        })
+        .join("");
+      // The focused cell was replaced: move focus to the keyboard target.
+      if (dayFocused) this._queueFocus(() => this.focusGrid());
+    }
+
+    const min = this.min;
+    const max = this.max;
     this._renderedStates.clear();
-    const rows = weeks
-      .map((week) => {
-        const weekNumber = showWeeks
-          ? `<th scope="row" class="dp-week-number">${isoWeekNumber(week[0])}</th>`
-          : "";
-        const cells = week
-          .map((date) => {
-            const state = this._resolveDateState(date, boundMin, boundMax);
-            this._renderedStates.set(date, state);
-            const outside = monthKey(date) !== display;
-            const selected = this.value === date;
-            const focused = this.focusedDate === date;
-            const isToday = date === today;
-            const position = rangePosition(date, this._highlightedRange);
-            const label = this._dayLabel(date, state, position);
-            return `<td class="dp-day" data-date="${date}"${outside ? ' data-outside-month="true"' : ""}${isToday ? ' data-today="true" aria-current="date"' : ""}${selected ? ' data-selected="true" aria-selected="true"' : ""}${rangeAttributes(position)}${state.disabled ? ' data-disabled="true" aria-disabled="true"' : ""} tabindex="${focused ? "0" : "-1"}" aria-label="${escapeHtml(label)}"><span class="dp-day-number" aria-hidden="true">${Number(date.slice(8, 10))}</span><span class="dp-day-extra" aria-hidden="true"></span></td>`;
-          })
-          .join("");
-        return `<tr>${weekNumber}${cells}</tr>`;
-      })
-      .join("");
-
-    const focusedElement = document.activeElement;
-    const focusKey =
-      focusedElement instanceof HTMLElement && this.contains(focusedElement)
-        ? this._focusTargetKey(focusedElement)
-        : "";
-
-    // Visible month/year controls follow the locale order (Intl-derived, never
-    // direction-derived); the flexible header track stays under the month
-    // select via `data-year-first`.
-    const yearFirst = monthYearOrder(locale)[0] === "year";
-    this.toggleAttribute("data-year-first", yearFirst);
-    const classes = this.controlClasses;
-    const monthClass = escapeHtml(classes.month || "dp-skin");
-    const yearClass = escapeHtml(classes.year || "dp-skin");
-    const navClass = escapeHtml(classes.nav || "dp-skin");
-    const monthControl = `<label class="dp-visually-hidden" for="${this._id}-month">${escapeHtml(this.messages.month)}</label>
-          <select id="${this._id}-month" class="dp-month-select ${monthClass}" aria-label="${escapeHtml(this.messages.month)}">${monthOptions}</select>`;
-    const yearControl = `<label class="dp-visually-hidden" for="${this._id}-year">${escapeHtml(this.messages.year)}</label>
-          <input id="${this._id}-year" class="dp-year-input ${yearClass}" type="number" inputmode="numeric" value="${displayYear}"${minYearAttr}${maxYearAttr} aria-label="${escapeHtml(this.messages.year)}">`;
-
-    if (!this._heading?.isConnected || !this._renderRoot?.isConnected) {
-      this.replaceChildren();
-      const heading = document.createElement("h2");
-      heading.id = headingId;
-      heading.className = "dp-calendar-heading dp-visually-hidden";
-      heading.setAttribute("aria-live", "polite");
-      const renderRoot = document.createElement("div");
-      renderRoot.className = "dp-calendar-render";
-      this.append(heading, renderRoot);
-      this._heading = heading;
-      this._renderRoot = renderRoot;
+    for (const cell of dom.body.querySelectorAll(".dp-day[data-date]")) {
+      if (!(cell instanceof HTMLElement)) continue;
+      const date = cell.dataset.date || "";
+      const state = this._resolveDateState(date, min, max);
+      this._renderedStates.set(date, state);
+      const extra = cell.querySelector(".dp-day-extra");
+      if (!(extra instanceof HTMLElement)) continue;
+      extra.replaceChildren();
+      const content = this._renderDay?.(date, state);
+      if (content instanceof Node) extra.append(content);
+      else if (content !== undefined && content !== null) extra.textContent = String(content);
     }
+  }
 
-    this._rendering = true;
-    this._renderRoot.innerHTML = `
-      <div class="dp-calendar-shell">
-        <div class="dp-calendar-header">
-          ${yearFirst ? yearControl : monthControl}
-          ${yearFirst ? monthControl : yearControl}
-          <button type="button" class="dp-nav dp-prev ${navClass}" data-calendar-action="previous" aria-label="${escapeHtml(this.messages.previousMonth)}"${prevDisabled ? ' aria-disabled="true"' : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg></button>
-          <button type="button" class="dp-nav dp-next ${navClass}" data-calendar-action="next" aria-label="${escapeHtml(this.messages.nextMonth)}"${nextDisabled ? ' aria-disabled="true"' : ""}><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg></button>
-        </div>
-        <table id="${gridId}" class="dp-grid" role="grid" aria-labelledby="${headingId}">
-          <thead><tr>${weekHeader}${dayHeaders}</tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>`;
-    this._heading.textContent = formatMonthYear(`${display}-15`, locale);
-    this._rendering = false;
-    this._paintedRange = { ...this._highlightedRange };
-    this._paintedPreview = this.hasAttribute("data-range-preview");
-
-    if (focusKey) {
-      this._queueFocus(() => {
-        let selector = focusKey;
-        // A day-cell key goes stale across display changes: the old date can
-        // reappear as outside-month padding in the new month (fixed-weeks or
-        // overlapping edge weeks). Restoring it would yank keyboard focus back
-        // onto the date the user just navigated away from, so retarget day
-        // cells to the current keyboard position. Controls keep exact restore.
-        if (selector.startsWith(".dp-day[data-date=")) {
-          selector = `.dp-day[data-date="${CSS.escape(this._model.focused)}"]`;
-        }
-        const target = this.querySelector(selector);
-        if (target instanceof HTMLElement) target.focus();
-      });
-    }
-
-    if (this._renderDay) {
-      for (const cell of this.querySelectorAll(".dp-day[data-date]")) {
-        if (!(cell instanceof HTMLTableCellElement)) continue;
-        const date = cell.dataset.date || "";
-        const extra = cell.querySelector(".dp-day-extra");
-        if (!(extra instanceof HTMLElement)) continue;
-        const content = this._renderDay(date, this._renderedStates.get(date) || {});
-        if (content instanceof Node) extra.append(content);
-        else if (content !== undefined && content !== null) extra.textContent = String(content);
+  /**
+   * Apply `dayView` to every cell, writing only what changed. The one path for
+   * value, focus, band and state updates; it reuses the states resolved by the
+   * last render.
+   */
+  _paint() {
+    const body = this._dom?.body;
+    if (!body) return;
+    /** @type {import("./day-view.js").DayContext} */
+    const context = {
+      display: this.display,
+      value: this.value,
+      focused: this.focusedDate,
+      today: todayISO(),
+      range: this._highlightedRange,
+      preview: this.hasAttribute("data-range-preview"),
+      locale: this.locale,
+      messages: this.messages,
+    };
+    for (const cell of body.querySelectorAll(".dp-day[data-date]")) {
+      const date = cell.getAttribute("data-date") || "";
+      const view = dayView(date, this._renderedStates.get(date) || {}, context);
+      for (const [name, value] of Object.entries(view)) {
+        if (value === null) cell.removeAttribute(name);
+        else if (cell.getAttribute(name) !== value) cell.setAttribute(name, value);
       }
     }
-
-    if (load) void this._loadDisplay(display);
   }
 }

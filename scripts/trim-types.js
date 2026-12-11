@@ -71,6 +71,8 @@ for (const name of [
   "date-calendar.d.ts.map",
   "date-field.d.ts",
   "date-field.d.ts.map",
+  "day-view.d.ts",
+  "day-view.d.ts.map",
   "date-picker.d.ts.map",
   "session.d.ts",
   "session.d.ts.map",

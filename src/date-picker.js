@@ -74,8 +74,6 @@ export class DatePickerElement extends HTMLElement {
     this._lastFocusEndpoint = "";
     /** Candidate date currently projected onto the calendar band, if any. */
     this._previewDate = "";
-    /** Memo key of the last applied preview projection (candidate + range state + editability). */
-    this._previewKey = "";
     /** Overlaid calendar triggers, one per field (single) or per bound (range). @type {{button: HTMLButtonElement, endpoint: "" | "start" | "end"}[]} */
     this._buttons = [];
     /** Control that opened the popover, so single mode can restore focus to it.
@@ -1079,17 +1077,8 @@ export class DatePickerElement extends HTMLElement {
     // Same decision as the activation (§11.1): a day that is disabled, or whose
     // month is not loaded yet, must not promise a band the pick would not commit.
     const candidate = isDate(date) && calendar._availability(date) === "enabled" ? date : "";
-    // pointerover bubbles from cell children: skip recomputing (and repainting)
-    // when the candidate, the range state and bound editability are unchanged.
-    const key = [
-      candidate,
-      this._range.start,
-      this._range.end,
-      this._range.activeEndpoint,
-      this._boundEditable("start") ? "1" : "0",
-      this._boundEditable("end") ? "1" : "0",
-    ].join("|");
-    if (candidate && key === this._previewKey) return;
+    // pointerover bubbles from cell children; a repeated candidate repaints
+    // nothing, because the calendar only writes what changed.
     const preview = candidate
       ? this._range.previewRange(candidate, (bound) => this._boundEditable(bound))
       : null;
@@ -1098,7 +1087,6 @@ export class DatePickerElement extends HTMLElement {
       return;
     }
     this._previewDate = candidate;
-    this._previewKey = key;
     calendar.toggleAttribute("data-range-preview", true);
     calendar.highlightedRange = preview;
   }
@@ -1470,7 +1458,6 @@ export class DatePickerElement extends HTMLElement {
   _syncHighlight() {
     if (!this._calendar || !this._range) return;
     this._previewDate = "";
-    this._previewKey = "";
     this._calendar.removeAttribute("data-range-preview");
     this._calendar.highlightedRange = this._displayRange();
   }
