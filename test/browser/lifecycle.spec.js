@@ -863,3 +863,172 @@ test("#31 a close listener's range write is the last rangechange", async ({ page
     ["2026-09-01", "2026-09-02"],
   ]);
 });
+
+test("#32 a superseded range validation cannot cancel the newly opened month", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const picker = document.getElementById("life-range");
+    picker.calendar.display = "2026-09";
+    picker.source = window.__source;
+    window.__settle();
+    await picker.validate();
+    picker.range = { start: "2027-01-15", end: "2027-03-15" };
+    const validation = picker.validate();
+    picker.range = { start: "2027-06-15", end: "2027-06-16" };
+    picker.show({ endpoint: "start", moveFocus: false });
+    // Let January's abort propagate while June is still loading.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    window.__settle(10);
+    await validation;
+    return {
+      calls: window.__calls,
+      display: picker.calendar.display,
+      accepted: picker.calendar.activateDate("2027-06-15"),
+    };
+  });
+  // September, January, June. The obsolete March load must never start.
+  expect(result).toEqual({ calls: 3, display: "2027-06", accepted: true });
+  expect((await snapshotRange(page)).hidden).toEqual(["2027-06-15", "2027-06-16"]);
+});
+
+test("#33 retyping a refused application date cannot bypass native validation", async ({ page }) => {
+  await page.evaluate(async () => {
+    const picker = document.getElementById("life-single");
+    picker.source = async () => ({ dates: { "2026-09-01": { disabled: true } } });
+    await picker.validate();
+  });
+  const input = page.locator("#life-single-input");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await input.fill("");
+  await input.pressSequentially("20260901");
+  await input.press("Tab");
+  const submitted = await input.evaluate((field) => {
+    let sent = false;
+    field.form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      sent = true;
+    });
+    field.form.requestSubmit();
+    return sent;
+  });
+  expect(submitted).toBe(false);
+  expect(await snapshotSingle(page)).toEqual({
+    value: "2026-09-01",
+    text: "2026-09-01",
+    hidden: "2026-09-01",
+    valid: false,
+    events: [],
+  });
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+});
+
+test("#34 reset listeners see final validity and keep their chosen month", async ({ page }) => {
+  const results = await page.evaluate(async () => {
+    const results = [];
+    for (const id of ["life-single", "life-range"]) {
+      const picker = document.getElementById(id);
+      const range = picker.hasAttribute("range");
+      const form = picker.closest("form");
+      if (range) picker.range = { start: "2026-10-10", end: "2026-10-15" };
+      else picker.value = "2026-10-10";
+      picker.isDateDisabled = (date) => date.startsWith("2026-09");
+      const validity = [];
+      picker.addEventListener(range ? "rangechange" : "valuechange", () => {
+        validity.push(form.checkValidity());
+        picker.calendar.display = "2027-01";
+      });
+      form.reset();
+      await Promise.resolve();
+      results.push({ validity, display: picker.calendar.display });
+    }
+    return results;
+  });
+  expect(results).toEqual([
+    { validity: [false], display: "2027-01" },
+    { validity: [false], display: "2027-01" },
+  ]);
+});
+
+test("#35 navigating to a month being prefetched paints its availability", async ({ page }) => {
+  await page.evaluate(async () => {
+    const calendar = document.getElementById("life-cal");
+    calendar.source = window.__source;
+    window.__settle();
+    await calendar.ensureDate("2026-09-15");
+    const load = calendar.ensureDate("2026-12-15");
+    calendar.display = "2026-12";
+    window.__pending.shift()({ dates: { "2026-12-15": { disabled: true, description: "Closed" } } });
+    await load;
+  });
+  const day = page.locator('#life-cal [data-date="2026-12-15"]');
+  await expect(day).toHaveAttribute("aria-disabled", "true");
+  await expect(day).toHaveAccessibleName(/Closed/);
+});
+
+test("#36 changing the month label style leaves the draft uncommitted", async ({ page }) => {
+  const input = page.locator("#life-single-input");
+  await input.fill("2026-09-17");
+  await page.evaluate(() => {
+    document.getElementById("life-single").monthFormat = "short";
+  });
+  await expect(input).toBeFocused();
+  expect(await snapshotSingle(page)).toEqual({
+    value: "2026-09-01",
+    text: "2026-09-17",
+    hidden: "",
+    valid: false,
+    events: [],
+  });
+  await input.blur();
+  expect((await snapshotSingle(page)).hidden).toBe("2026-09-17");
+});
+
+test("#37 reselecting the same bound replaces an invalid draft without a range change", async ({ page }) => {
+  const end = page.locator("#life-end");
+  await end.fill("2026-09-66");
+  await end.press("Tab");
+  await expect(end).toHaveAttribute("aria-invalid", "true");
+  await page.click('#life-range [data-date="2026-09-15"]');
+  expect(await snapshotRange(page)).toEqual({
+    range: { start: "2026-09-10", end: "2026-09-15" },
+    texts: ["2026-09-10", "2026-09-15"],
+    hidden: ["2026-09-10", "2026-09-15"],
+    valid: [true, true],
+    events: [],
+  });
+});
+
+test("#38 an outside-month click keeps focus moved by a datechange listener", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("life-cal").addEventListener("datechange", () => {
+      document.getElementById("life-reset").focus();
+    });
+  });
+  await page.click('#life-cal [data-date="2026-08-31"]');
+  await expect(page.locator("#life-reset")).toBeFocused();
+});
+
+test("#39 validation still loads the end month when only the day changes", async ({ page }) => {
+  const valid = await page.evaluate(async () => {
+    const picker = document.getElementById("life-range");
+    picker.calendar.display = "2026-09";
+    picker.source = (range, context) => {
+      const { start, end } = range;
+      if (start <= "2027-01-15" && end >= "2027-01-15") return window.__source(range, context);
+      if (start <= "2027-03-16" && end >= "2027-03-16")
+        return { dates: { "2027-03-16": { disabled: true } } };
+      return {};
+    };
+    await picker.validate();
+    picker.range = { start: "2027-01-15", end: "2027-03-15" };
+    const validation = picker.validate();
+    picker.range = { start: "2027-01-15", end: "2027-03-16" };
+    window.__settle();
+    return validation;
+  });
+  expect(valid).toBe(false);
+  expect(await snapshotRange(page)).toMatchObject({
+    range: { start: "2027-01-15", end: "2027-03-16" },
+    hidden: ["2027-01-15", "2027-03-16"],
+    valid: [true, false],
+  });
+});

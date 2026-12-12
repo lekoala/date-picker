@@ -388,10 +388,17 @@ export class DateFieldController {
     this.#formatEntry(event);
     const text = input.value.trim();
     const canonical = this.canonical ? this.adapter.format(this.canonical) : "";
-    this.#status = text === canonical ? "clean" : "editing";
-    if (this.hidden) this.hidden.value = text === canonical ? this.canonical : "";
+    if (text === canonical) {
+      this.#status = "clean";
+      if (this.hidden) this.hidden.value = this.canonical;
+      // Returning to the committed text also restores its availability error.
+      this.recheck();
+      return;
+    }
+    this.#status = "editing";
+    if (this.hidden) this.hidden.value = "";
     // Mid-correction typing keeps the submission gate but is not announced.
-    this.#setError(text && text !== canonical ? "invalidDate" : "");
+    this.#setError(text ? "invalidDate" : "");
   }
 
   /**

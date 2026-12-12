@@ -181,10 +181,6 @@ export class DateCalendarElement extends HTMLElement {
     ]);
     this.#normalizeAttributes();
     this.#syncModel();
-    // An authored display may be non-canonical or outside the renderable
-    // window: reflect the clamped model month rather than keeping author text
-    // that the model never accepted.
-    if (this.hasAttribute("display")) this.#reflect("display", this.#model.display);
     upgradeProperties(this, ["focusedDate"]);
     this.#stopDefaultControlClasses = subscribeDefaultControlClasses(() => {
       if (usesDefaultControlClasses(this.#controlClasses)) this.render();
@@ -253,9 +249,6 @@ export class DateCalendarElement extends HTMLElement {
       }
     }
     this.#syncModel();
-    // #syncModel may clamp the display (canonical edges): reflect the model
-    // back so property, attribute and rendered grid never disagree.
-    if (name === "display" && this.hasAttribute("display")) this.#reflect("display", this.#model.display);
     this.render();
   }
 
@@ -475,11 +468,12 @@ export class DateCalendarElement extends HTMLElement {
         // Invalid author markup falls back to the current model display.
       }
     } else if (this.#model.value) {
-      this.#model.display = monthKey(this.#model.value);
       this.#model.focused = this.#model.value;
     }
-    this.#model.focused = this.#clamp(this.#model.focused);
-    if (!this.getAttribute("display")) this.#model.display = monthKey(this.#model.focused);
+    // Bounds and calendar edges can move the roving target to another month.
+    // Keep an explicit display in sync with the month the model can show.
+    this.#model.setFocused(this.#clamp(this.#model.focused));
+    if (this.hasAttribute("display")) this.#reflect("display", this.#model.display);
   }
 
   /** @param {string} name @param {string} value */
@@ -568,11 +562,11 @@ export class DateCalendarElement extends HTMLElement {
     if (!isDate(date) || !this.#source) return true;
     // A load started while detached is tied to no session: fail closed.
     if (!this.#connected) return false;
-    return (await this.#loadDisplay(monthKey(date), false)) === "loaded";
+    return (await this.#loadDisplay(monthKey(date))) === "loaded";
   }
 
-  /** @param {string} display @param {boolean} [rerender] @returns {Promise<"loaded" | "cancelled" | "failed">} */
-  async #loadDisplay(display, rerender = true) {
+  /** @param {string} display @returns {Promise<"loaded" | "cancelled" | "failed">} */
+  async #loadDisplay(display) {
     if (!this.#source) return "loaded";
     const range = this.#range(display);
     const key = `${range.start}/${range.end}`;
@@ -603,9 +597,9 @@ export class DateCalendarElement extends HTMLElement {
         for (const [date, state] of normalizeDateStates(payload)) this.#sourceStates.set(date, state);
         this.#loadedRanges.add(key);
         this.dispatchEvent(new CustomEvent("dateloadend", { detail: range, bubbles: true }));
-        // A load only changes availability: the grid is reprojected, never
-        // the header, so a year being typed keeps its text.
-        if (rerender && this.#dom && this.#connected && monthKey(this.display) === monthKey(display)) {
+        // A prefetched month may now be visible. Only refresh the grid so
+        // the year being typed in the header keeps its text.
+        if (this.#dom && this.#connected && this.display === display) {
           this.#renderGrid(this.#dom);
           this.#paint();
         }
@@ -634,8 +628,7 @@ export class DateCalendarElement extends HTMLElement {
   #setDisplay(display, options = {}) {
     const previous = this.#model.display;
     this.#model.setDisplay(clampDisplayMonth(display, this.firstDay));
-    this.#model.focused = this.#clamp(this.#model.focused);
-    this.#model.display = monthKey(this.#model.focused);
+    this.#model.setFocused(this.#clamp(this.#model.focused));
     this.#reflect("display", this.#model.display);
     if (this.#connected) this.render();
     if (options.emit !== false && previous !== this.#model.display) this.#emitDisplayChange();
@@ -1053,8 +1046,13 @@ export class DateCalendarElement extends HTMLElement {
           return `<tr>${weekNumber}${cells}</tr>`;
         })
         .join("");
-      // The focused cell was replaced: move focus to the keyboard target.
-      if (dayFocused) this.#queueFocus(() => this.focusGrid());
+      // Replacing a focused cell loses focus to the body. A notification
+      // listener may already have moved it elsewhere by the next microtask.
+      if (dayFocused) {
+        this.#queueFocus(() => {
+          if (this.ownerDocument.activeElement === this.ownerDocument.body) this.focusGrid();
+        });
+      }
     }
 
     const min = this.min;
