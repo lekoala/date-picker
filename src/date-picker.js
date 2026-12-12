@@ -104,8 +104,10 @@ export class DatePickerElement extends HTMLElement {
   #coordinateSpace = "viewport";
   /** Revision of value writes, used to tell whether one happened after a reset started. */
   #valueRevision = 0;
-  /** Reset whose cancellation decision is still pending; a newer reset replaces it. @type {{revision: number, interrupted: boolean} | null} */
-  #resetRequest = null;
+  /** Deferred reset restoration period shared by every reset before it finalizes.
+   * Cancellation belongs to each attempt, while interruption and load failures belong to the period.
+   * @type {{requests: {event: Event, revision: number}[], interrupted: boolean, failed: {start: string, end: string}[]} | null} */
+  #resetPeriod = null;
 
   /** Whether this picker is enhanced as a range: its fields drive bounds. */
   #rangeMode() {
@@ -320,7 +322,7 @@ export class DatePickerElement extends HTMLElement {
     const session = this.#session;
     this.#session = null;
     this.#suppressFocusOpen = false;
-    this.#resetRequest = null;
+    this.#resetPeriod = null;
     this.hide(false);
     session?.abort();
     this.#clearTimeOrderValidity();
@@ -661,48 +663,60 @@ export class DatePickerElement extends HTMLElement {
       },
       { capture: true, signal },
     );
-    const view = form?.ownerDocument.defaultView;
-    view?.addEventListener(
+    const root = form?.getRootNode();
+    // Reset is not composed: inside a shadow root it never reaches the window.
+    // In a document, the window listener is still the earliest capture point,
+    // so even a write made by the first form listener is recognized as newer.
+    const resetTarget = root instanceof ShadowRoot ? root : form?.ownerDocument.defaultView;
+    resetTarget?.addEventListener(
       "reset",
       (event) => {
         if (event.target !== form) return;
-        // Capture sees the reset before application listeners, so even a write
-        // made by the first form listener is recognized as newer. Native
-        // default restoration runs after the event, so the restore must wait
-        // for a later task: a real activation can run microtasks between
-        // listeners. While it is pending, a load end must not commit a draft
-        // the reset is about to replace.
-        const request = { revision: this.#valueRevision, interrupted: false };
-        this.#resetRequest = request;
-        this.#defer(() => {
-          if (this.#resetRequest !== request) return;
-          this.#resetRequest = null;
-          if (event.defaultPrevented) {
-            // Finish only a revalidation the pending reset actually interrupted:
-            // cancellation itself neither restores nor commits anything.
-            if (request.interrupted) this.#revalidateCurrent();
-            return;
-          }
-          // A value written since the reset started is newer than its default.
-          // Reapply it rather than skipping the write entirely: when the write
-          // happened in a reset listener, native restoration may have reverted
-          // only the visible input after the component had applied it.
-          if (request.revision !== this.#valueRevision) {
-            this.#operate(() => {
-              this.hide(false);
-              this.#reapplyValue();
-            });
-            return;
-          }
-          this.#operate(() => {
-            this.hide(false);
-            this.#restoreDefault();
-          });
-        });
+        // Native default restoration runs after the event, so the restore must
+        // wait for a later task: a real activation can run microtasks between
+        // listeners. Every reset before that finalization belongs to one
+        // restoration period. While it is pending, a load end must not commit
+        // a draft the reset is about to replace.
+        const request = { event, revision: this.#valueRevision };
+        const existing = this.#resetPeriod;
+        const period = existing || { requests: [], interrupted: false, failed: [] };
+        if (!existing) {
+          this.#resetPeriod = period;
+          this.#defer(() => this.#finishResetPeriod(period));
+        }
+        period.requests.push(request);
       },
       { capture: true, signal },
     );
     this.addEventListener("keydown", (event) => this.#onEscape(event), { signal });
+  }
+
+  /** Finish the one deferred restoration period after native reset processing.
+   * The newest accepted reset is authoritative for the native default; cancelled
+   * attempts neither replace it nor discard availability information received
+   * while the period was pending. A value write newer than that accepted reset
+   * is reapplied rather than overwritten by the deferred restore.
+   * @param {{requests: {event: Event, revision: number}[], interrupted: boolean, failed: {start: string, end: string}[]}} period
+   */
+  #finishResetPeriod(period) {
+    this.#resetPeriod = null;
+    /** @type {number | null} */
+    let acceptedRevision = null;
+    for (const { event, revision } of period.requests) {
+      if (!event.defaultPrevented) acceptedRevision = revision;
+    }
+    if (acceptedRevision !== null) {
+      const newerWrite = acceptedRevision !== this.#valueRevision;
+      this.#operate(() => {
+        this.hide(false);
+        if (newerWrite) this.#reapplyValue();
+        else this.#restoreDefault();
+      });
+    }
+    // Cancellation itself neither restores nor commits anything. Finish only
+    // revalidation the pending period actually interrupted, with every load
+    // failure observed meanwhile still available to its availability decision.
+    if (period.interrupted) this.#revalidateCurrent(period.failed);
   }
 
   #bind() {
@@ -1160,23 +1174,32 @@ export class DatePickerElement extends HTMLElement {
    * re-commits its current text, a committed value is rechecked, a draft the
    * user is still editing is left alone. Nothing here requests a load, so a
    * failing source cannot cause a retry loop.
-   * @param {{start: string, end: string}} [failed] range of a load that failed
+   * @param {{start: string, end: string}[]} [failed] ranges of loads that failed
    */
   #revalidateCurrent(failed) {
+    const resetPeriod = this.#resetPeriod;
+    let interrupted = false;
     for (const field of this.#fields) {
       if (field.status === "pending") {
-        if (this.#resetRequest) {
-          this.#resetRequest.interrupted = true;
+        if (resetPeriod) {
+          interrupted = true;
           continue;
         }
         const date = field.draftDate();
         const lost = Boolean(
-          failed && date && compareDates(date, failed.start) >= 0 && compareDates(date, failed.end) <= 0,
+          date &&
+            failed?.some(
+              (range) => compareDates(date, range.start) >= 0 && compareDates(date, range.end) <= 0,
+            ),
         );
         this.#commitEntry(field, { unknown: lost ? "unavailable" : "pending" });
       } else {
         field.recheck();
       }
+    }
+    if (interrupted && resetPeriod) {
+      resetPeriod.interrupted = true;
+      if (failed) resetPeriod.failed.push(...failed);
     }
   }
 
@@ -1196,7 +1219,7 @@ export class DatePickerElement extends HTMLElement {
     calendar.addEventListener("dateloadend", () => this.#revalidateCurrent(), { signal });
     calendar.addEventListener(
       "dateloaderror",
-      (event) => this.#revalidateCurrent(/** @type {CustomEvent} */ (event).detail),
+      (event) => this.#revalidateCurrent([/** @type {CustomEvent} */ (event).detail]),
       { signal },
     );
   }

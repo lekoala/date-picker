@@ -227,7 +227,7 @@ The visible field is the editing surface; the canonical value changes only when 
 - `disabled` — non-editable, popup cannot open, field is not submitted.
 - `readonly` — non-editable, value is still submitted, popup cannot open (the trigger is disabled).
 - Clearing the editable input clears the canonical value; the component does not render its own clear button.
-- `input.defaultValue` (or the input's `value` attribute) is the source of truth for the next `form.reset()`, which restores canonical + visible representations and revalidates. A cancelled reset restores nothing, including when cancellation comes from a real reset-button activation; a value explicitly assigned in a reset listener or after `form.reset()` is newer than the default restoration and is reapplied.
+- `input.defaultValue` (or the input's `value` attribute) is the source of truth for the next `form.reset()`, which restores canonical + visible representations and revalidates. Reset is followed in the form's root, including a shadow root. A cancelled reset restores nothing, including when cancellation comes from a real reset-button activation. Resets made before the same deferred restoration form one period: only accepted resets restore, the newest accepted reset is authoritative, and failure information received for a pending draft is not lost. A value explicitly assigned after the newest accepted reset is reapplied.
 
 ### Forwarded callback properties
 

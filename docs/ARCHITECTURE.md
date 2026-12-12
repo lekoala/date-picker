@@ -305,7 +305,7 @@ Author DOM, live:
 | form reset, `defaultValue` | followed; a reset restores the whole picker (both bounds in range mode) |
 | visible input text | the user's draft, read at the next commit |
 
-The reset restore runs once the browser's cancellation decision and native default restoration are complete. A cancelled reset restores nothing. A public `value`/`range` write made while that restoration is pending — in a reset listener or after `form.reset()` — is newer than the default and is reapplied once native restoration is complete. The write revision used for that comparison is not a commit generation: no value or decision is captured for replay, and the deferred step re-reads the current value.
+The reset restore runs once the browser's cancellation decision and native default restoration are complete. The picker follows the reset in the root containing its form, including a shadow root. Reset attempts made before the same deferred finalization form one restoration period: only accepted attempts can restore, the newest accepted attempt is authoritative for the default, and a cancelled attempt neither replaces an earlier accepted reset nor discards a revalidation interrupted while the period was pending (including the range of a failed load). A public `value`/`range` write newer than the newest accepted reset — in a reset listener or after `form.reset()` — is reapplied once native restoration is complete. The write revision used for that comparison is not a commit generation: no value or decision is captured for replay, and the deferred step re-reads the current value.
 
 Author DOM, read once at connect; changing it requires disconnecting and reconnecting:
 

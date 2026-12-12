@@ -2549,7 +2549,7 @@
     #isDateDisabled = null;
     #coordinateSpace = "viewport";
     #valueRevision = 0;
-    #resetRequest = null;
+    #resetPeriod = null;
     #rangeMode() {
       return Boolean(this.#fields[0]?.endpoint);
     }
@@ -2723,7 +2723,7 @@
       const session = this.#session;
       this.#session = null;
       this.#suppressFocusOpen = false;
-      this.#resetRequest = null;
+      this.#resetPeriod = null;
       this.hide(false);
       session?.abort();
       this.#clearTimeOrderValidity();
@@ -3004,35 +3004,41 @@
           return;
         this.hide(false);
       }, { capture: true, signal });
-      const view = form?.ownerDocument.defaultView;
-      view?.addEventListener("reset", (event) => {
+      const root = form?.getRootNode();
+      const resetTarget = root instanceof ShadowRoot ? root : form?.ownerDocument.defaultView;
+      resetTarget?.addEventListener("reset", (event) => {
         if (event.target !== form)
           return;
-        const request = { revision: this.#valueRevision, interrupted: false };
-        this.#resetRequest = request;
-        this.#defer(() => {
-          if (this.#resetRequest !== request)
-            return;
-          this.#resetRequest = null;
-          if (event.defaultPrevented) {
-            if (request.interrupted)
-              this.#revalidateCurrent();
-            return;
-          }
-          if (request.revision !== this.#valueRevision) {
-            this.#operate(() => {
-              this.hide(false);
-              this.#reapplyValue();
-            });
-            return;
-          }
-          this.#operate(() => {
-            this.hide(false);
-            this.#restoreDefault();
-          });
-        });
+        const request = { event, revision: this.#valueRevision };
+        const existing = this.#resetPeriod;
+        const period = existing || { requests: [], interrupted: false, failed: [] };
+        if (!existing) {
+          this.#resetPeriod = period;
+          this.#defer(() => this.#finishResetPeriod(period));
+        }
+        period.requests.push(request);
       }, { capture: true, signal });
       this.addEventListener("keydown", (event) => this.#onEscape(event), { signal });
+    }
+    #finishResetPeriod(period) {
+      this.#resetPeriod = null;
+      let acceptedRevision = null;
+      for (const { event, revision } of period.requests) {
+        if (!event.defaultPrevented)
+          acceptedRevision = revision;
+      }
+      if (acceptedRevision !== null) {
+        const newerWrite = acceptedRevision !== this.#valueRevision;
+        this.#operate(() => {
+          this.hide(false);
+          if (newerWrite)
+            this.#reapplyValue();
+          else
+            this.#restoreDefault();
+        });
+      }
+      if (period.interrupted)
+        this.#revalidateCurrent(period.failed);
     }
     #bind() {
       const calendar = this.#calendar;
@@ -3367,18 +3373,25 @@
         this.#commitEntry(field, { user: true });
     }
     #revalidateCurrent(failed) {
+      const resetPeriod = this.#resetPeriod;
+      let interrupted = false;
       for (const field of this.#fields) {
         if (field.status === "pending") {
-          if (this.#resetRequest) {
-            this.#resetRequest.interrupted = true;
+          if (resetPeriod) {
+            interrupted = true;
             continue;
           }
           const date = field.draftDate();
-          const lost = Boolean(failed && date && compareDates(date, failed.start) >= 0 && compareDates(date, failed.end) <= 0);
+          const lost = Boolean(date && failed?.some((range) => compareDates(date, range.start) >= 0 && compareDates(date, range.end) <= 0));
           this.#commitEntry(field, { unknown: lost ? "unavailable" : "pending" });
         } else {
           field.recheck();
         }
+      }
+      if (interrupted && resetPeriod) {
+        resetPeriod.interrupted = true;
+        if (failed)
+          resetPeriod.failed.push(...failed);
       }
     }
     #constraintsChanged() {
@@ -3390,7 +3403,7 @@
     }
     #bindRevalidation(calendar, signal) {
       calendar.addEventListener("dateloadend", () => this.#revalidateCurrent(), { signal });
-      calendar.addEventListener("dateloaderror", (event) => this.#revalidateCurrent(event.detail), { signal });
+      calendar.addEventListener("dateloaderror", (event) => this.#revalidateCurrent([event.detail]), { signal });
     }
     #setBound(which, value, options = {}) {
       const field = this.#fields[which === "end" ? 1 : 0];

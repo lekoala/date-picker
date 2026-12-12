@@ -1157,3 +1157,83 @@ test("#45 a range assigned after form.reset() is reapplied atomically", async ({
     events: [["rangechange", "2026-09-12", "2026-09-18"]],
   });
 });
+
+test("#46 a second cancelled reset preserves the revalidation interrupted by the first", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    const form = document.getElementById("single-form");
+    picker.value = "";
+    picker.calendar.display = "2026-09";
+    window.__events.length = 0;
+    input.value = "2026-09-06";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    picker.source = window.__source;
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
+    form.addEventListener("reset", (event) => event.preventDefault());
+    picker.calendar.addEventListener("dateloadend", () => form.reset(), { once: true });
+    form.reset();
+    window.__settle();
+  });
+  await page.waitForTimeout(30);
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-06",
+    text: "2026-09-06",
+    hidden: "2026-09-06",
+    valid: true,
+    events: [["valuechange", "2026-09-06"]],
+  });
+});
+
+test("#47 a failed load during a cancelled reset still marks the draft unavailable", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    const form = document.getElementById("single-form");
+    picker.value = "";
+    picker.calendar.display = "2026-09";
+    input.value = "2026-09-06";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    let rejectLoad;
+    picker.source = () =>
+      new Promise((_resolve, reject) => {
+        rejectLoad = reject;
+      });
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
+    form.addEventListener("reset", (event) => event.preventDefault(), { once: true });
+    form.reset();
+    rejectLoad(new Error("offline"));
+  });
+  await page.waitForTimeout(30);
+  const state = await page.evaluate(() => {
+    const input = document.getElementById("life-single-input");
+    return {
+      valid: input.checkValidity(),
+      message: input.validationMessage,
+      hidden: document.querySelector('#life-single input[type="hidden"][name="single"]')?.value,
+    };
+  });
+  expect(state).toEqual({ valid: false, message: "This date is unavailable", hidden: "" });
+});
+
+test("#48 an accepted reset followed by a cancelled reset still restores the default", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    const form = document.getElementById("single-form");
+    picker.value = "2026-09-20";
+    let count = 0;
+    form.addEventListener("reset", (event) => {
+      count += 1;
+      if (count === 2) event.preventDefault();
+    });
+    form.reset();
+    form.reset();
+  });
+  await page.waitForTimeout(30);
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-01",
+    text: "2026-09-01",
+    hidden: "2026-09-01",
+    valid: true,
+  });
+});

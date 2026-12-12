@@ -196,6 +196,35 @@ test.describe("form lifecycle and ownership", () => {
     });
   });
 
+  test("form reset inside a shadow root restores the canonical default", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = `
+        <form>
+          <date-picker locale="fr-BE">
+            <input name="shadow-date" value="2026-09-06">
+          </date-picker>
+        </form>
+      `;
+      const form = root.querySelector("form");
+      const picker = root.querySelector("date-picker");
+      picker.value = "2026-09-20";
+      form.reset();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const input = picker.querySelector("input:not([type=hidden])");
+      const state = {
+        value: picker.value,
+        text: input.value,
+        hidden: picker.querySelector('input[type="hidden"][name="shadow-date"]')?.value,
+      };
+      host.remove();
+      return state;
+    });
+    expect(result).toEqual({ value: "2026-09-06", text: "06/09/2026", hidden: "2026-09-06" });
+  });
+
   test("readonly keeps the value submitted while the picker cannot open it", async ({ page }) => {
     const hidden = page.locator('#ro-picker input[type="hidden"][name="readonly-date"]');
     await page.click("#readonly-toggle");
