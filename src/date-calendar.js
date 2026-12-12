@@ -421,7 +421,12 @@ export class DateCalendarElement extends HTMLElement {
   }
 
   set source(value) {
-    this.#source = value || null;
+    const next = value || null;
+    // Assigning the same loader is not a refresh: known availability must not
+    // be forgotten because an unrelated option was reapplied. refreshSource()
+    // remains the explicit invalidation path.
+    if (next === this.#source) return;
+    this.#source = next;
     this.refreshSource();
   }
 

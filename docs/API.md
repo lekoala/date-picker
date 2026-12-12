@@ -78,6 +78,8 @@ calendar.source = {
 };
 ```
 
+Assigning a different source invalidates the loaded ranges and reloads the displayed month. Assigning the same source identity is a no-op; call `await calendar.refreshSource()` for an explicit refresh.
+
 ### Methods
 
 ```js
@@ -216,6 +218,7 @@ The visible field is the editing surface; the canonical value changes only when 
 - **Submission.** While the visible draft differs from the canonical value, the hidden ISO field is empty, and native constraint validation blocks the submission. The distinction is reported through `messages.invalidDate` (unreadable or impossible date), `messages.outOfRangeDate` (`min`/`max`), `messages.unavailableDate` (disabled by `dateState`, `isDateDisabled` or the source) and `messages.checkingDate` (availability not loaded yet).
 - **Keyboard.** `inputmode="numeric"` is added when the format has a mask; a `maxlength` matching one complete formatted value is added for every numeric date format, so an unparsable draft cannot grow without limit. Authored `inputmode`/`maxlength` values are never overridden; `autocomplete` and `pattern` stay the application's.
 - **Programmatic changes.** Assigning `value`/`range` supersedes any draft, reformats the field and clears validity and `aria-invalid`. The visible text belongs to the user: writing `input.value` directly on an enhanced date input is unsupported. An unparsable authored `value` is kept at connect as a draft, read by the next commit or `validate()`.
+- **Configuration changes.** Changing `min`/`max`, `dateState`, `isDateDisabled` or `source` revalidates the current state but never commits a draft still being edited. Commits remain `blur`, `change`, `validate()`, calendar activation, reset and programmatic assignment.
 - **Do not add an external mask.** The picker owns the input's formatting; combining it with `data-mask` or another masking library means two writers on the same value with no defined caret behavior.
 - **Known limitation.** Typing an ISO string character by character is read as locale digits (four digits fill a locale group). Paste the ISO string or use `format-on-type="false"` for ISO-first entry.
 
@@ -224,7 +227,7 @@ The visible field is the editing surface; the canonical value changes only when 
 - `disabled` — non-editable, popup cannot open, field is not submitted.
 - `readonly` — non-editable, value is still submitted, popup cannot open (the trigger is disabled).
 - Clearing the editable input clears the canonical value; the component does not render its own clear button.
-- `input.defaultValue` (or the input's `value` attribute) is the source of truth for the next `form.reset()`, which restores canonical + visible representations and revalidates.
+- `input.defaultValue` (or the input's `value` attribute) is the source of truth for the next `form.reset()`, which restores canonical + visible representations and revalidates. A cancelled reset restores nothing, including when cancellation comes from a real reset-button activation; a value explicitly assigned in a reset listener or after `form.reset()` is newer than the default restoration and is reapplied.
 
 ### Forwarded callback properties
 

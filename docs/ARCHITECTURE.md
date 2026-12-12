@@ -212,9 +212,9 @@ This section is the contract audits are judged against. It applies the component
 
 ### 11.1 Commits are synchronous
 
-Deciding a value and applying it never straddle an `await`. Every commit — typed (`blur`/`change`), calendar activation, `validate()`, form reset, programmatic `value`/`range` — reads the current state, decides and applies in one synchronous step.
+Deciding a value and applying it never straddle an `await`. Once it starts, every commit — typed (`blur`/`change`), calendar activation, `validate()`, form reset, programmatic `value`/`range` — reads the current state, decides and applies in one synchronous step. A form reset is browser-timed rather than application-timed: the component restore starts only once cancellation and native default restoration are complete (§11.3), then applies synchronously.
 
-Loading source data is the only asynchronous work. A load writes availability into the calendar's cache and nothing else (§6). The availability of a date is therefore a synchronous answer:
+Loading source data is the only asynchronous state input. A load writes availability into the calendar's cache and nothing else (§6). The availability of a date is therefore a synchronous answer:
 
 | Availability | Meaning | Calendar activation | Typed commit |
 |---|---|---|---|
@@ -255,14 +255,17 @@ Known limitation: a pending draft whose load no longer runs stays pending, becau
 
 `validate()` is the one public operation that waits, and it waits without deciding. It commits every field the user edited synchronously (an untouched application value is not re-committed, so it keeps its hidden ISO), requests the loads of every date still unknown one month at a time (the calendar runs one load at a time; a range may need two), awaits them, then re-runs the same synchronous revalidation as a load end and resolves with native validity. Nothing decided before the wait is applied after it; if the picker was disconnected meanwhile, it only reads native validity.
 
+Configuration changes are narrower operations. Changing `min`/`max`, `dateState` or `isDateDisabled` propagates that rule and revalidates the current state synchronously; it never commits an `editing` draft and never waits for a load. Replacing `source` invalidates the source cache and reloads the displayed month; assigning the same source identity is a no-op, with `refreshSource()` as the explicit invalidation path.
+
 `activateDate()` is synchronous; its boolean result may still be awaited. `ensureDate()` stays the public way to load a month before activating one of its dates.
 
 What this rule removes, on purpose: commit generations, activation intents, and session checks after an `await` on the commit path. A late load can make the current state more accurate; it cannot resurrect an older intention.
 
-Two asynchronous mechanisms remain, both narrow:
+Three asynchronous mechanisms remain, each narrow:
 
 - source loads take an `AbortSignal`; a superseded load writes nothing and repaints nothing;
-- deferred focus moves (`setTimeout`/`queueMicrotask`, required by Chromium focus behavior) are guarded by the connection's signal (`guard()` in `session.js`). Scheduling stays at the call site.
+- deferred focus moves (`setTimeout`/`queueMicrotask`, required by Chromium focus behavior) are guarded by the connection's signal (`guard()` in `session.js`). Scheduling stays at the call site;
+- the form-reset restore waits one task for the browser's cancellation decision and native default restoration (§11.3); it decides nothing before that point and never resurrects a pending operation.
 
 ### 11.2 Events: requests and notifications
 
@@ -301,6 +304,8 @@ Author DOM, live:
 | `required` and other native constraints | native |
 | form reset, `defaultValue` | followed; a reset restores the whole picker (both bounds in range mode) |
 | visible input text | the user's draft, read at the next commit |
+
+The reset restore runs once the browser's cancellation decision and native default restoration are complete. A cancelled reset restores nothing. A public `value`/`range` write made while that restoration is pending — in a reset listener or after `form.reset()` — is newer than the default and is reapplied once native restoration is complete. The write revision used for that comparison is not a commit generation: no value or decision is captured for replay, and the deferred step re-reads the current value.
 
 Author DOM, read once at connect; changing it requires disconnecting and reconnecting:
 

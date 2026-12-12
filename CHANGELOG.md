@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Changing `min`/`max`, `dateState`, `isDateDisabled` or `source` revalidates the current state without committing a draft still being edited; the configuration propagation is limited to the property that changed.
+- Assigning the same `source` identity no longer invalidates its loaded availability ranges; `refreshSource()` remains the explicit reload path.
+- A cancelled form reset restores nothing even when cancellation happens during a real reset-button activation, and a `value`/`range` assigned in a reset listener or after `form.reset()` is reapplied rather than overwritten by the deferred restore.
+- Business validity learned while a fieldset is disabled is kept on the field, so re-enabling the fieldset cannot submit a date the rules already refuse.
+
 ## 0.7.0 — 2026-12-12
 
 ### Changed (breaking)

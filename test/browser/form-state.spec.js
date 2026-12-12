@@ -155,6 +155,47 @@ test.describe("form lifecycle and ownership", () => {
     await expect(page.locator("#fieldset-picker")).toHaveJSProperty("value", "2026-09-12");
   });
 
+  test("business validity learned in a disabled fieldset applies when it is re-enabled", async ({ page }) => {
+    const result = await page.evaluate(() => {
+      const form = document.createElement("form");
+      form.innerHTML = `
+        <fieldset>
+          <date-picker value="2026-09-10" locale="fr-BE">
+            <input name="fieldset-date">
+          </date-picker>
+        </fieldset>
+      `;
+      document.body.append(form);
+      const fieldset = form.querySelector("fieldset");
+      const picker = form.querySelector("date-picker");
+      const input = picker.querySelector("input:not([type=hidden])");
+      let submitted = false;
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        submitted = true;
+      });
+      fieldset.disabled = true;
+      picker.isDateDisabled = (date) => date === "2026-09-10";
+      const whileDisabled = input.checkValidity();
+      fieldset.disabled = false;
+      form.requestSubmit();
+      return {
+        whileDisabled,
+        submitted,
+        valid: input.checkValidity(),
+        message: input.validationMessage,
+        hidden: picker.querySelector('input[type="hidden"][name="fieldset-date"]')?.value,
+      };
+    });
+    expect(result).toEqual({
+      whileDisabled: true,
+      submitted: false,
+      valid: false,
+      message: "This date is unavailable",
+      hidden: "2026-09-10",
+    });
+  });
+
   test("readonly keeps the value submitted while the picker cannot open it", async ({ page }) => {
     const hidden = page.locator('#ro-picker input[type="hidden"][name="readonly-date"]');
     await page.click("#readonly-toggle");
