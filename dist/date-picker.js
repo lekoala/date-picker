@@ -1,4 +1,4 @@
-/*** @lekoala/date-picker v0.6.4 - https://github.com/lekoala/date-picker ***/
+/*** @lekoala/date-picker v0.7.0 - https://github.com/lekoala/date-picker ***/
 (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropNames = Object.getOwnPropertyNames;
