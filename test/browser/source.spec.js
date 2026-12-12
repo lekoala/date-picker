@@ -340,3 +340,31 @@ test("validate() falls back to native input validity while disconnected", async 
   });
   expect(valid).toBe(false);
 });
+
+test("an unrelated constraint change preserves known source availability", async ({ page }) => {
+  const state = await page.evaluate(async () => {
+    const picker = document.createElement("date-picker");
+    picker.setAttribute("locale", "en-CA");
+    picker.innerHTML = '<input name="cached-date">';
+    document.body.append(picker);
+    let calls = 0;
+    const source = async () => {
+      calls += 1;
+      return { dates: { "2026-09-10": { disabled: true } } };
+    };
+    picker.source = source;
+    picker.value = "2026-09-10";
+    await picker.validate();
+    const before = { calls, valid: picker.input.checkValidity() };
+    picker.source = source;
+    picker.max = "2026-12-31";
+    const immediate = { calls, valid: picker.input.checkValidity() };
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const later = { calls, valid: picker.input.checkValidity() };
+    picker.remove();
+    return { before, immediate, later };
+  });
+  expect(state.before.valid).toBe(false);
+  expect(state.immediate).toEqual({ calls: state.before.calls, valid: false });
+  expect(state.later).toEqual({ calls: state.before.calls, valid: false });
+});

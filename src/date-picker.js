@@ -102,6 +102,12 @@ export class DatePickerElement extends HTMLElement {
   #isDateDisabled = null;
   /** Public picker coordinate-space request. @type {"viewport" | "document"} */
   #coordinateSpace = "viewport";
+  /** Revision of value writes, used to tell whether one happened after a reset started. */
+  #valueRevision = 0;
+  /** Deferred reset restoration period shared by every reset before it finalizes.
+   * Cancellation belongs to each attempt, while interruption and load failures belong to the period.
+   * @type {{requests: {event: Event, revision: number}[], interrupted: boolean, failed: {start: string, end: string}[]} | null} */
+  #resetPeriod = null;
 
   /** Whether this picker is enhanced as a range: its fields drive bounds. */
   #rangeMode() {
@@ -190,7 +196,7 @@ export class DatePickerElement extends HTMLElement {
     this.#build();
     this.#syncFields();
     this.#bind();
-    this.#syncCalendarOptions();
+    this.#initializeCalendarOptions();
     if (range) this.#adoptInitialRange();
     else this.#adoptInitialValue();
     // The range setter requires the controller created above.
@@ -316,6 +322,7 @@ export class DatePickerElement extends HTMLElement {
     const session = this.#session;
     this.#session = null;
     this.#suppressFocusOpen = false;
+    this.#resetPeriod = null;
     this.hide(false);
     session?.abort();
     this.#clearTimeOrderValidity();
@@ -344,8 +351,6 @@ export class DatePickerElement extends HTMLElement {
     }
     if ((name === "min" || name === "max") && newValue && !isDate(newValue)) {
       this.removeAttribute(name);
-      this.#syncCalendarOptions();
-      void this.validate();
       return;
     }
     if (name === "value") {
@@ -355,7 +360,11 @@ export class DatePickerElement extends HTMLElement {
       }
       return;
     }
-    if (name === "locale") this.#refreshLocale();
+    if (name === "locale") {
+      if (this.#calendar) this.#calendar.locale = this.locale;
+      this.#refreshLocale();
+      return;
+    }
     if (name === "open-on-focus" || name === "placement") return;
     if (name === "month-format") {
       if (this.#calendar) this.#calendar.monthFormat = this.monthFormat;
@@ -365,8 +374,13 @@ export class DatePickerElement extends HTMLElement {
       this.#applyFormatOnType();
       return;
     }
-    this.#syncCalendarOptions();
-    void this.validate();
+    if (name === "min" || name === "max") {
+      if (this.#calendar) {
+        if (name === "min") this.#calendar.min = this.min;
+        else this.#calendar.max = this.max;
+      }
+      this.#constraintsChanged();
+    }
   }
 
   /** @public */
@@ -517,9 +531,11 @@ export class DatePickerElement extends HTMLElement {
   }
 
   set source(value) {
-    this.#source = value || null;
+    const next = value || null;
+    if (next === this.#source) return;
+    this.#source = next;
     if (this.#calendar) this.#calendar.source = this.#source;
-    if (this.#session) void this.validate();
+    if (this.#session) this.#constraintsChanged();
   }
 
   /** @public @returns {import("./date-calendar.js").DateStateResolver | null} */
@@ -530,7 +546,7 @@ export class DatePickerElement extends HTMLElement {
   set dateState(value) {
     this.#dateState = typeof value === "function" ? value : null;
     if (this.#calendar) this.#calendar.dateState = this.#dateState;
-    if (this.#session) void this.validate();
+    if (this.#session) this.#constraintsChanged();
   }
 
   /** @public @returns {import("./date-calendar.js").DayRenderer | null} */
@@ -551,7 +567,7 @@ export class DatePickerElement extends HTMLElement {
   set isDateDisabled(value) {
     this.#isDateDisabled = typeof value === "function" ? value : null;
     if (this.#calendar) this.#calendar.isDateDisabled = this.#isDateDisabled;
-    if (this.#session) void this.validate();
+    if (this.#session) this.#constraintsChanged();
   }
 
   /** @public JS-only coordinate-space policy: "viewport" by default, "document" as an explicit opt-in; a change made while open applies to the next opening only. @returns {"viewport" | "document"} */
@@ -647,20 +663,60 @@ export class DatePickerElement extends HTMLElement {
       },
       { capture: true, signal },
     );
-    form?.addEventListener(
+    const root = form?.getRootNode();
+    // Reset is not composed: inside a shadow root it never reaches the window.
+    // In a document, the window listener is still the earliest capture point,
+    // so even a write made by the first form listener is recognized as newer.
+    const resetTarget = root instanceof ShadowRoot ? root : form?.ownerDocument.defaultView;
+    resetTarget?.addEventListener(
       "reset",
       (event) => {
-        // Reset is cancelable and runs before native values have been restored.
-        this.hide(false);
-        queueMicrotask(
-          guard(signal, () => {
-            if (!event.defaultPrevented) this.#operate(() => this.#restoreDefault());
-          }),
-        );
+        if (event.target !== form) return;
+        // Native default restoration runs after the event, so the restore must
+        // wait for a later task: a real activation can run microtasks between
+        // listeners. Every reset before that finalization belongs to one
+        // restoration period. While it is pending, a load end must not commit
+        // a draft the reset is about to replace.
+        const request = { event, revision: this.#valueRevision };
+        const existing = this.#resetPeriod;
+        const period = existing || { requests: [], interrupted: false, failed: [] };
+        if (!existing) {
+          this.#resetPeriod = period;
+          this.#defer(() => this.#finishResetPeriod(period));
+        }
+        period.requests.push(request);
       },
-      { signal },
+      { capture: true, signal },
     );
     this.addEventListener("keydown", (event) => this.#onEscape(event), { signal });
+  }
+
+  /** Finish the one deferred restoration period after native reset processing.
+   * The newest accepted reset is authoritative for the native default; cancelled
+   * attempts neither replace it nor discard availability information received
+   * while the period was pending. A value write newer than that accepted reset
+   * is reapplied rather than overwritten by the deferred restore.
+   * @param {{requests: {event: Event, revision: number}[], interrupted: boolean, failed: {start: string, end: string}[]}} period
+   */
+  #finishResetPeriod(period) {
+    this.#resetPeriod = null;
+    /** @type {number | null} */
+    let acceptedRevision = null;
+    for (const { event, revision } of period.requests) {
+      if (!event.defaultPrevented) acceptedRevision = revision;
+    }
+    if (acceptedRevision !== null) {
+      const newerWrite = acceptedRevision !== this.#valueRevision;
+      this.#operate(() => {
+        this.hide(false);
+        if (newerWrite) this.#reapplyValue();
+        else this.#restoreDefault();
+      });
+    }
+    // Cancellation itself neither restores nor commits anything. Finish only
+    // revalidation the pending period actually interrupted, with every load
+    // failure observed meanwhile still available to its availability decision.
+    if (period.interrupted) this.#revalidateCurrent(period.failed);
   }
 
   #bind() {
@@ -888,6 +944,7 @@ export class DatePickerElement extends HTMLElement {
   #applyRangeTransition(transition) {
     const fields = this.#fields;
     if (!this.#rangeMode() || transition.status === "refused") return;
+    this.#valueRevision += 1;
     this.#activeEndpoint = transition.activeEndpoint;
     /** @type {import("./date-field.js").DateFieldController[]} */
     const moved = [];
@@ -984,7 +1041,7 @@ export class DatePickerElement extends HTMLElement {
     }
   }
 
-  #syncCalendarOptions() {
+  #initializeCalendarOptions() {
     const calendar = this.#calendar;
     const panel = this.#panel;
     if (!calendar) return;
@@ -1041,6 +1098,7 @@ export class DatePickerElement extends HTMLElement {
    * @param {string} value @param {{emit?:boolean,format?:boolean,reflect?:boolean,moveDisplay?:boolean,notify?:boolean}} [options] */
   #setValue(value, options = {}) {
     if (value && !isDate(value)) throw new TypeError(`Invalid date-picker value: ${value}`);
+    this.#valueRevision += 1;
     const next = value || "";
     const previous = this.#currentValue();
     if (options.reflect !== false) this.#reflectValue(next);
@@ -1116,19 +1174,43 @@ export class DatePickerElement extends HTMLElement {
    * re-commits its current text, a committed value is rechecked, a draft the
    * user is still editing is left alone. Nothing here requests a load, so a
    * failing source cannot cause a retry loop.
-   * @param {{start: string, end: string}} [failed] range of a load that failed
+   * @param {{start: string, end: string}[]} [failed] ranges of loads that failed
    */
   #revalidateCurrent(failed) {
+    const resetPeriod = this.#resetPeriod;
+    let interrupted = false;
     for (const field of this.#fields) {
       if (field.status === "pending") {
+        if (resetPeriod) {
+          interrupted = true;
+          continue;
+        }
         const date = field.draftDate();
         const lost = Boolean(
-          failed && date && compareDates(date, failed.start) >= 0 && compareDates(date, failed.end) <= 0,
+          date &&
+            failed?.some(
+              (range) => compareDates(date, range.start) >= 0 && compareDates(date, range.end) <= 0,
+            ),
         );
         this.#commitEntry(field, { unknown: lost ? "unavailable" : "pending" });
       } else {
         field.recheck();
       }
+    }
+    if (interrupted && resetPeriod) {
+      resetPeriod.interrupted = true;
+      if (failed) resetPeriod.failed.push(...failed);
+    }
+  }
+
+  /** Re-evaluate the current state after a constraint or availability-rule
+   * change. Unlike validate(), this never commits a draft the user is still
+   * editing and never waits for or resumes an operation across an await. */
+  #constraintsChanged() {
+    this.#revalidateCurrent();
+    if (!this.#rangeMode()) {
+      this.#revalidateTimeOrder("start");
+      this.#revalidateTimeOrder("end");
     }
   }
 
@@ -1137,7 +1219,7 @@ export class DatePickerElement extends HTMLElement {
     calendar.addEventListener("dateloadend", () => this.#revalidateCurrent(), { signal });
     calendar.addEventListener(
       "dateloaderror",
-      (event) => this.#revalidateCurrent(/** @type {CustomEvent} */ (event).detail),
+      (event) => this.#revalidateCurrent([/** @type {CustomEvent} */ (event).detail]),
       { signal },
     );
   }
@@ -1150,6 +1232,7 @@ export class DatePickerElement extends HTMLElement {
     // User initiated picks must respect disabled/readonly bounds; reset,
     // explicit validation and programmatic assignments keep their own path.
     if (options.user === true && !isEditable(field.input)) return false;
+    this.#valueRevision += 1;
     const next = value || "";
     const previous = field.canonical;
     field.setCanonical(next, { format: options.format !== false });
@@ -1174,6 +1257,7 @@ export class DatePickerElement extends HTMLElement {
    * @param {string} start @param {string} end @param {{emit?:boolean, format?:boolean}} [options] */
   #setRange(start, end, options = {}) {
     if (!this.#rangeMode()) return;
+    this.#valueRevision += 1;
     this.#fields[0].setCanonical(start || "", { format: options.format !== false });
     this.#fields[1].setCanonical(end || "", { format: options.format !== false });
     this.#syncHighlight();
@@ -1309,6 +1393,24 @@ export class DatePickerElement extends HTMLElement {
     const session = this.#session;
     if (!session) return;
     setTimeout(guard(session.signal, callback), 0);
+  }
+
+  /** Reapply the value written while a form reset was pending. This is not a
+   * new assignment: no change event is emitted for the same canonical value,
+   * and synchronous business validity is projected again afterwards. */
+  #reapplyValue() {
+    if (this.#rangeMode()) {
+      const orderOwner = this.#orderOwner;
+      const { start, end } = this.#rangeValue();
+      this.#setRange(start, end, { emit: false });
+      // Reapplication is not a new pair assignment: it must not move the
+      // order blame onto the end bound.
+      this.#orderOwner = orderOwner;
+      for (const field of this.#fields) field.project();
+    } else {
+      this.#setValue(this.#currentValue(), { emit: false, format: true, moveDisplay: false });
+    }
+    this.#constraintsChanged();
   }
 
   /** Recommit the whole picker from the native defaults a form reset restored. */

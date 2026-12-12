@@ -407,7 +407,11 @@ export class DateFieldController {
    * value only reports its validity.
    */
   recheck() {
-    if (this.#status !== "clean" || this.input.matches(":disabled")) return;
+    if (this.#status !== "clean") return;
+    // Native validation decides whether a disabled control participates in
+    // submission. The business validity of a clean canonical value stays
+    // current meanwhile, so re-enabling an ancestor fieldset cannot briefly
+    // submit a value the rules already refuse.
     const answer = this.canonical ? this.availability?.(this.canonical) : null;
     this.#setError(answer?.status === "disabled" ? answer.code || "unavailableDate" : "", true);
   }

@@ -1209,7 +1209,10 @@
       return this.#source;
     }
     set source(value) {
-      this.#source = value || null;
+      const next = value || null;
+      if (next === this.#source)
+        return;
+      this.#source = next;
       this.refreshSource();
     }
     get dateState() {
@@ -2373,7 +2376,7 @@
       this.#setError(text ? "invalidDate" : "");
     }
     recheck() {
-      if (this.#status !== "clean" || this.input.matches(":disabled"))
+      if (this.#status !== "clean")
         return;
       const answer = this.canonical ? this.availability?.(this.canonical) : null;
       this.#setError(answer?.status === "disabled" ? answer.code || "unavailableDate" : "", true);
@@ -2545,6 +2548,8 @@
     #renderDay = null;
     #isDateDisabled = null;
     #coordinateSpace = "viewport";
+    #valueRevision = 0;
+    #resetPeriod = null;
     #rangeMode() {
       return Boolean(this.#fields[0]?.endpoint);
     }
@@ -2615,7 +2620,7 @@
       this.#build();
       this.#syncFields();
       this.#bind();
-      this.#syncCalendarOptions();
+      this.#initializeCalendarOptions();
       if (range)
         this.#adoptInitialRange();
       else
@@ -2718,6 +2723,7 @@
       const session = this.#session;
       this.#session = null;
       this.#suppressFocusOpen = false;
+      this.#resetPeriod = null;
       this.hide(false);
       session?.abort();
       this.#clearTimeOrderValidity();
@@ -2746,8 +2752,6 @@
       }
       if ((name === "min" || name === "max") && newValue && !isDate(newValue)) {
         this.removeAttribute(name);
-        this.#syncCalendarOptions();
-        this.validate();
         return;
       }
       if (name === "value") {
@@ -2758,8 +2762,12 @@
         }
         return;
       }
-      if (name === "locale")
+      if (name === "locale") {
+        if (this.#calendar)
+          this.#calendar.locale = this.locale;
         this.#refreshLocale();
+        return;
+      }
       if (name === "open-on-focus" || name === "placement")
         return;
       if (name === "month-format") {
@@ -2771,8 +2779,15 @@
         this.#applyFormatOnType();
         return;
       }
-      this.#syncCalendarOptions();
-      this.validate();
+      if (name === "min" || name === "max") {
+        if (this.#calendar) {
+          if (name === "min")
+            this.#calendar.min = this.min;
+          else
+            this.#calendar.max = this.max;
+        }
+        this.#constraintsChanged();
+      }
     }
     get input() {
       return this.#rangeMode() ? undefined : this.#singleField()?.input ?? null;
@@ -2893,11 +2908,14 @@
       return this.#source;
     }
     set source(value) {
-      this.#source = value || null;
+      const next = value || null;
+      if (next === this.#source)
+        return;
+      this.#source = next;
       if (this.#calendar)
         this.#calendar.source = this.#source;
       if (this.#session)
-        this.validate();
+        this.#constraintsChanged();
     }
     get dateState() {
       return this.#dateState;
@@ -2907,7 +2925,7 @@
       if (this.#calendar)
         this.#calendar.dateState = this.#dateState;
       if (this.#session)
-        this.validate();
+        this.#constraintsChanged();
     }
     get renderDay() {
       return this.#renderDay;
@@ -2925,7 +2943,7 @@
       if (this.#calendar)
         this.#calendar.isDateDisabled = this.#isDateDisabled;
       if (this.#session)
-        this.validate();
+        this.#constraintsChanged();
     }
     get coordinateSpace() {
       return this.#coordinateSpace;
@@ -2986,14 +3004,41 @@
           return;
         this.hide(false);
       }, { capture: true, signal });
-      form?.addEventListener("reset", (event) => {
-        this.hide(false);
-        queueMicrotask(guard(signal, () => {
-          if (!event.defaultPrevented)
-            this.#operate(() => this.#restoreDefault());
-        }));
-      }, { signal });
+      const root = form?.getRootNode();
+      const resetTarget = root instanceof ShadowRoot ? root : form?.ownerDocument.defaultView;
+      resetTarget?.addEventListener("reset", (event) => {
+        if (event.target !== form)
+          return;
+        const request = { event, revision: this.#valueRevision };
+        const existing = this.#resetPeriod;
+        const period = existing || { requests: [], interrupted: false, failed: [] };
+        if (!existing) {
+          this.#resetPeriod = period;
+          this.#defer(() => this.#finishResetPeriod(period));
+        }
+        period.requests.push(request);
+      }, { capture: true, signal });
       this.addEventListener("keydown", (event) => this.#onEscape(event), { signal });
+    }
+    #finishResetPeriod(period) {
+      this.#resetPeriod = null;
+      let acceptedRevision = null;
+      for (const { event, revision } of period.requests) {
+        if (!event.defaultPrevented)
+          acceptedRevision = revision;
+      }
+      if (acceptedRevision !== null) {
+        const newerWrite = acceptedRevision !== this.#valueRevision;
+        this.#operate(() => {
+          this.hide(false);
+          if (newerWrite)
+            this.#reapplyValue();
+          else
+            this.#restoreDefault();
+        });
+      }
+      if (period.interrupted)
+        this.#revalidateCurrent(period.failed);
     }
     #bind() {
       const calendar = this.#calendar;
@@ -3151,6 +3196,7 @@
       const fields = this.#fields;
       if (!this.#rangeMode() || transition.status === "refused")
         return;
+      this.#valueRevision += 1;
       this.#activeEndpoint = transition.activeEndpoint;
       const moved = [];
       for (const which of transition.changedEndpoints) {
@@ -3220,7 +3266,7 @@
         this.hide(true);
       }
     }
-    #syncCalendarOptions() {
+    #initializeCalendarOptions() {
       const calendar = this.#calendar;
       const panel = this.#panel;
       if (!calendar)
@@ -3271,6 +3317,7 @@
     #setValue(value, options = {}) {
       if (value && !isDate(value))
         throw new TypeError(`Invalid date-picker value: ${value}`);
+      this.#valueRevision += 1;
       const next = value || "";
       const previous = this.#currentValue();
       if (options.reflect !== false)
@@ -3326,19 +3373,37 @@
         this.#commitEntry(field, { user: true });
     }
     #revalidateCurrent(failed) {
+      const resetPeriod = this.#resetPeriod;
+      let interrupted = false;
       for (const field of this.#fields) {
         if (field.status === "pending") {
+          if (resetPeriod) {
+            interrupted = true;
+            continue;
+          }
           const date = field.draftDate();
-          const lost = Boolean(failed && date && compareDates(date, failed.start) >= 0 && compareDates(date, failed.end) <= 0);
+          const lost = Boolean(date && failed?.some((range) => compareDates(date, range.start) >= 0 && compareDates(date, range.end) <= 0));
           this.#commitEntry(field, { unknown: lost ? "unavailable" : "pending" });
         } else {
           field.recheck();
         }
       }
+      if (interrupted && resetPeriod) {
+        resetPeriod.interrupted = true;
+        if (failed)
+          resetPeriod.failed.push(...failed);
+      }
+    }
+    #constraintsChanged() {
+      this.#revalidateCurrent();
+      if (!this.#rangeMode()) {
+        this.#revalidateTimeOrder("start");
+        this.#revalidateTimeOrder("end");
+      }
     }
     #bindRevalidation(calendar, signal) {
       calendar.addEventListener("dateloadend", () => this.#revalidateCurrent(), { signal });
-      calendar.addEventListener("dateloaderror", (event) => this.#revalidateCurrent(event.detail), { signal });
+      calendar.addEventListener("dateloaderror", (event) => this.#revalidateCurrent([event.detail]), { signal });
     }
     #setBound(which, value, options = {}) {
       const field = this.#fields[which === "end" ? 1 : 0];
@@ -3346,6 +3411,7 @@
         return false;
       if (options.user === true && !isEditable(field.input))
         return false;
+      this.#valueRevision += 1;
       const next = value || "";
       const previous = field.canonical;
       field.setCanonical(next, { format: options.format !== false });
@@ -3367,6 +3433,7 @@
     #setRange(start, end, options = {}) {
       if (!this.#rangeMode())
         return;
+      this.#valueRevision += 1;
       this.#fields[0].setCanonical(start || "", { format: options.format !== false });
       this.#fields[1].setCanonical(end || "", { format: options.format !== false });
       this.#syncHighlight();
@@ -3463,6 +3530,19 @@
       if (!session)
         return;
       setTimeout(guard(session.signal, callback), 0);
+    }
+    #reapplyValue() {
+      if (this.#rangeMode()) {
+        const orderOwner = this.#orderOwner;
+        const { start, end } = this.#rangeValue();
+        this.#setRange(start, end, { emit: false });
+        this.#orderOwner = orderOwner;
+        for (const field of this.#fields)
+          field.project();
+      } else {
+        this.#setValue(this.#currentValue(), { emit: false, format: true, moveDisplay: false });
+      }
+      this.#constraintsChanged();
     }
     #restoreDefault() {
       const [first, second] = this.#fields.map((field) => field.restoreDefault());

@@ -52,9 +52,10 @@ test("#1 editing a pending draft leaves the new draft uncommitted when the load 
     const input = document.getElementById("life-single-input");
     input.value = "2026-09-06";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    // Setting the source clears the month cache, starts a gated load and
-    // validates: 2026-09-06 is now a pending draft.
+    // The typed commit, not the source assignment, decides that 2026-09-06
+    // is a pending draft. Its month load is already gated.
     picker.source = window.__source;
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
     const message = input.validationMessage;
     input.value = "2026-09-07";
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -80,6 +81,7 @@ test("#2 a programmatic value supersedes a pending commit", async ({ page }) => 
     input.value = "2026-09-06";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     picker.source = window.__source;
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
     picker.value = "2026-09-20";
   });
   await settle(page);
@@ -136,6 +138,7 @@ test("#5 a constraint change wins over a pending commit", async ({ page }) => {
     input.value = "2026-09-06";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     picker.source = window.__source;
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
     picker.min = "2026-09-10";
   });
   await settle(page);
@@ -154,9 +157,13 @@ test("#6 a form reset wins over a pending commit", async ({ page }) => {
     input.value = "2026-09-06";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     picker.source = window.__source;
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
     document.getElementById("life-reset").click();
+    // The load settles in the microtask window between the reset activation
+    // and the deferred restore. It must update availability only, never
+    // resurrect the pending draft the reset is replacing.
+    window.__settle();
   });
-  await settle(page);
   await expect
     .poll(() => page.evaluate(() => document.getElementById("life-single").value))
     .toBe("2026-09-01");
@@ -175,6 +182,7 @@ test("#7 a reconnected picker never resumes the old session", async ({ page }) =
     input.value = "2026-09-06";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     picker.source = window.__source;
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
     // Reconnect rebuilds controllers and aborts the pending session.
     const parent = picker.parentNode;
     const next = picker.nextSibling;
@@ -937,7 +945,7 @@ test("#34 reset listeners see final validity and keep their chosen month", async
         picker.calendar.display = "2027-01";
       });
       form.reset();
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 10));
       results.push({ validity, display: picker.calendar.display });
     }
     return results;
@@ -1030,5 +1038,202 @@ test("#39 validation still loads the end month when only the day changes", async
     range: { start: "2027-01-15", end: "2027-03-16" },
     hidden: ["2027-01-15", "2027-03-16"],
     valid: [true, false],
+  });
+});
+
+test("#40 a constraint change leaves an editing draft uncommitted", async ({ page }) => {
+  const input = page.locator("#life-single-input");
+  await page.evaluate(() => {
+    document.getElementById("life-single").value = "2026-09-10";
+    window.__events.length = 0;
+  });
+  await input.fill("2026-09-12");
+  await page.evaluate(() => {
+    document.getElementById("life-single").min = "2026-09-01";
+  });
+  expect(await snapshotSingle(page)).toEqual({
+    value: "2026-09-10",
+    text: "2026-09-12",
+    hidden: "",
+    valid: false,
+    events: [],
+  });
+  await expect(input).toBeFocused();
+  await input.blur();
+  expect((await snapshotSingle(page)).value).toBe("2026-09-12");
+});
+
+test("#41 assigning a source leaves an editing draft uncommitted", async ({ page }) => {
+  const input = page.locator("#life-single-input");
+  await input.fill("2026-09-12");
+  await page.evaluate(() => {
+    document.getElementById("life-single").source = window.__source;
+  });
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-01",
+    text: "2026-09-12",
+    hidden: "",
+    events: [],
+  });
+  await settle(page);
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-01",
+    text: "2026-09-12",
+    hidden: "",
+    events: [],
+  });
+});
+
+test("#42 a browser-initiated cancelled reset restores nothing", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.value = "2026-09-12";
+    window.__events.length = 0;
+    document
+      .getElementById("single-form")
+      .addEventListener("reset", (event) => event.preventDefault(), { once: true });
+  });
+  await page.click("#life-reset");
+  await page.waitForTimeout(50);
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-12",
+    text: "2026-09-12",
+    hidden: "2026-09-12",
+    events: [],
+  });
+});
+
+test("#43 a value assigned after form.reset() wins over the deferred restore", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.value = "2026-09-20";
+    document.getElementById("single-form").reset();
+    picker.value = "2026-09-12";
+  });
+  await page.waitForTimeout(30);
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-12",
+    text: "2026-09-12",
+    hidden: "2026-09-12",
+  });
+});
+
+test("#44 a value assigned in a reset listener is reapplied after native restoration", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    picker.value = "2026-09-20";
+    window.__events.length = 0;
+    document.getElementById("single-form").addEventListener(
+      "reset",
+      () => {
+        picker.value = "2026-09-12";
+      },
+      { once: true },
+    );
+    document.getElementById("single-form").reset();
+  });
+  await page.waitForTimeout(30);
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-12",
+    text: "2026-09-12",
+    hidden: "2026-09-12",
+    events: [["valuechange", "2026-09-12"]],
+  });
+});
+
+test("#45 a range assigned after form.reset() is reapplied atomically", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-range");
+    picker.range = { start: "2026-09-20", end: "2026-09-25" };
+    window.__events.length = 0;
+    document.getElementById("range-form").reset();
+    picker.range = { start: "2026-09-12", end: "2026-09-18" };
+  });
+  await page.waitForTimeout(30);
+  expect(await snapshotRange(page)).toMatchObject({
+    range: { start: "2026-09-12", end: "2026-09-18" },
+    texts: ["2026-09-12", "2026-09-18"],
+    hidden: ["2026-09-12", "2026-09-18"],
+    events: [["rangechange", "2026-09-12", "2026-09-18"]],
+  });
+});
+
+test("#46 a second cancelled reset preserves the revalidation interrupted by the first", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    const form = document.getElementById("single-form");
+    picker.value = "";
+    picker.calendar.display = "2026-09";
+    window.__events.length = 0;
+    input.value = "2026-09-06";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    picker.source = window.__source;
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
+    form.addEventListener("reset", (event) => event.preventDefault());
+    picker.calendar.addEventListener("dateloadend", () => form.reset(), { once: true });
+    form.reset();
+    window.__settle();
+  });
+  await page.waitForTimeout(30);
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-06",
+    text: "2026-09-06",
+    hidden: "2026-09-06",
+    valid: true,
+    events: [["valuechange", "2026-09-06"]],
+  });
+});
+
+test("#47 a failed load during a cancelled reset still marks the draft unavailable", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    const input = document.getElementById("life-single-input");
+    const form = document.getElementById("single-form");
+    picker.value = "";
+    picker.calendar.display = "2026-09";
+    input.value = "2026-09-06";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    let rejectLoad;
+    picker.source = () =>
+      new Promise((_resolve, reject) => {
+        rejectLoad = reject;
+      });
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
+    form.addEventListener("reset", (event) => event.preventDefault(), { once: true });
+    form.reset();
+    rejectLoad(new Error("offline"));
+  });
+  await page.waitForTimeout(30);
+  const state = await page.evaluate(() => {
+    const input = document.getElementById("life-single-input");
+    return {
+      valid: input.checkValidity(),
+      message: input.validationMessage,
+      hidden: document.querySelector('#life-single input[type="hidden"][name="single"]')?.value,
+    };
+  });
+  expect(state).toEqual({ valid: false, message: "This date is unavailable", hidden: "" });
+});
+
+test("#48 an accepted reset followed by a cancelled reset still restores the default", async ({ page }) => {
+  await page.evaluate(() => {
+    const picker = document.getElementById("life-single");
+    const form = document.getElementById("single-form");
+    picker.value = "2026-09-20";
+    let count = 0;
+    form.addEventListener("reset", (event) => {
+      count += 1;
+      if (count === 2) event.preventDefault();
+    });
+    form.reset();
+    form.reset();
+  });
+  await page.waitForTimeout(30);
+  expect(await snapshotSingle(page)).toMatchObject({
+    value: "2026-09-01",
+    text: "2026-09-01",
+    hidden: "2026-09-01",
+    valid: true,
   });
 });
