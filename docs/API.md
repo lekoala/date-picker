@@ -32,6 +32,7 @@ The inline `<date-calendar>` is independent of Popover. Its stylesheet uses mode
 | `selection`         | `single \| none` | `single`           | Whether accepted activation updates `value`. |
 | `fixed-weeks`       | boolean          | false              | Request six full rows, limited by canonical date bounds. |
 | `show-week-numbers` | boolean          | false              | Show ISO week numbers. The column renders only when `first-day === 1` (Monday-first): the ISO week and the displayed week only coincide then. With Sunday-first (`0`/`7`) the column is silently withheld. |
+| `week-actions` | boolean | false | Turn visible ISO week numbers into buttons that emit [`weekactivate`](#weekactivate). Reflected by `weekActions`. |
 
 `focusedDate` and `highlightedRange` are properties rather than reflected attributes.
 
@@ -109,6 +110,31 @@ calendar.render();
 ```
 
 ### Events
+
+#### `weekactivate`
+
+Click a week number, or press F2 from any day in that row and then Enter or Space.
+F2 or Escape returns to the focused day. The buttons add no Tab stops.
+
+```html
+<date-calendar id="weeks" selection="none" show-week-numbers week-actions></date-calendar>
+```
+
+```js
+const weeks = document.getElementById("weeks");
+weeks.addEventListener("weekactivate", ({ detail }) => {
+  const { start, end } = detail;
+  weeks.highlightedRange = { start, end };
+});
+```
+
+This bubbling, non-cancelable notification carries the full Monday–Sunday
+interval and ISO week year, for example
+`{ start: "2025-12-29", end: "2026-01-04", week: 1, weekYear: 2026 }`.
+The calendar leaves `value`, `highlightedRange`, `focusedDate` and `display`
+unchanged and emits no day activation. A listener can navigate or highlight
+the week immediately. Rows wholly outside `min`/`max` retain plain numbers.
+Individual disabled or unloaded days do not block week navigation.
 
 #### `dateactivate`
 

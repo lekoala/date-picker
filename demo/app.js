@@ -149,6 +149,14 @@ availability.renderDay = (_date, state) => {
   return span;
 };
 
+const weeks = document.getElementById("weeks");
+function highlightWeek({ start, end, week, weekYear }) {
+  weeks.highlightedRange = { start, end };
+  document.getElementById("weeks-state").textContent = `Week ${week}, ${weekYear} · ${start} → ${end}`;
+}
+weeks.addEventListener("weekactivate", (event) => highlightWeek(event.detail));
+highlightWeek({ start: "2026-12-14", end: "2026-12-20", week: 51, weekYear: 2026 });
+
 const mini = document.getElementById("mini");
 const agenda = document.getElementById("agenda");
 let anchorDate = agenda.getAttribute("date");

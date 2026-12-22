@@ -4,6 +4,21 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/test/fixtures/classic.html");
 });
 
+test("classic build exposes opt-in week buttons", async ({ page }) => {
+  const calendar = page.locator("#global-calendar");
+  await calendar.evaluate((el) => {
+    el.showWeekNumbers = true;
+    el.weekActions = true;
+    el.addEventListener("weekactivate", (event) => {
+      el.highlightedRange = event.detail;
+    });
+  });
+  const button = calendar.getByRole("button", { name: "Week 36, 2026" });
+  await expect(button).toHaveCSS("cursor", "pointer");
+  await button.click();
+  await expect(calendar).toHaveJSProperty("highlightedRange", { start: "2026-08-31", end: "2026-09-06" });
+});
+
 for (const order of ["override before definition", "defaults before override"]) {
   test(`partial control classes inherit live defaults: ${order}`, async ({ page }) => {
     if (order === "override before definition") {

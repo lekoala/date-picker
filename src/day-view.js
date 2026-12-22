@@ -1,6 +1,29 @@
-import { monthKey } from "./date.js";
+import { addDays, isoWeekNumber, monthKey } from "./date.js";
 import { rangePosition } from "./date-range.js";
 import { formatLongDate } from "./intl.js";
+
+/** An ISO week belongs to the year of its Thursday. @param {string} start Monday */
+export function weekDetail(start) {
+  const weekYear = Number(addDays(start, 3).slice(0, 4));
+  return { start, end: addDays(start, 6), week: isoWeekNumber(start), weekYear };
+}
+
+/**
+ * A week navigates even when individual dates cannot be selected.
+ * @param {string[]} days Monday through Sunday
+ * @param {boolean} actions
+ * @param {string} min
+ * @param {string} max
+ * @param {string} label
+ */
+export function weekView(days, actions, min, max, label) {
+  const start = days[0];
+  if (!actions || (min && days[6] < min) || (max && start > max)) {
+    return { start, number: String(isoWeekNumber(start)), name: "" };
+  }
+  const { week, weekYear } = weekDetail(start);
+  return { start, number: String(week), name: `${label} ${week}, ${weekYear}` };
+}
 
 /**
  * Generated skeleton of a calendar, owned by `<date-calendar>` (§11.3).

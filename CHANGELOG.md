@@ -4,10 +4,12 @@
 
 ### Added
 
+- Inline calendars with `show-week-numbers` can opt into `week-actions`. Click a number or press F2 from a day and then Enter or Space to emit `weekactivate` with the ISO week, week year and full date interval. The demo highlights that interval without selecting a day.
 - Calendar headers and days expose `data-weekday` and `data-weekend` for styling. Set `--dp-weekend-color` to tint Saturdays and Sundays in inline calendars and picker popups.
 
 ### Changed
 
+- Calendars with ISO week numbers now share the available width equally across all eight columns.
 - Calendar rows now default to zero spacing. Hover and single-date selection fills are inset by 2px, keeping the full 44px target and continuous range bands. Set `--dp-row-gap: 0.375rem` to restore the previous row spacing.
 - The mini-calendar demo shades weekends continuously across weeks using `data-weekend`.
 - Tooling updated to Bun 1.5.0.

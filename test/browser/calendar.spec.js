@@ -137,6 +137,87 @@ test("show-week-numbers renders only in a Monday-first grid", async ({ page }) =
   expect(counts.iso).toEqual({ weekNumber: 0, header: 0 });
 });
 
+test("week numbers have the same width as days even on narrow screens", async ({ page }) => {
+  for (const width of [1200, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const id of ["#weeks", "#mini"]) {
+      const { columns, overflow } = await page.locator(id).evaluate((calendar) => {
+        const grid = calendar.querySelector(".dp-grid");
+        return {
+          columns: Array.from(grid.rows[1].cells, (cell) => cell.getBoundingClientRect().width),
+          overflow: grid.offsetWidth - calendar.clientWidth,
+        };
+      });
+      expect(columns).toHaveLength(8);
+      expect(Math.max(...columns) - Math.min(...columns)).toBeLessThan(1);
+      expect(overflow).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
+test("week actions highlight a full ISO week in the demo by pointer or keyboard", async ({ page }) => {
+  const calendar = page.locator("#weeks");
+  const output = page.locator("#weeks-state");
+  await calendar.getByRole("button", { name: "Week 53, 2026" }).click();
+  await expect(output).toHaveText("Week 53, 2026 · 2026-12-28 → 2027-01-03");
+  await expect(calendar.locator("[data-range-end]")).toHaveAttribute("data-date", "2027-01-03");
+  await expect(calendar.locator("[data-in-range]")).toHaveCount(5);
+  const day = calendar.locator('[data-date="2026-12-09"]');
+  await day.press("F2");
+  const button = calendar.getByRole("button", { name: "Week 50, 2026" });
+  await expect(button).toBeFocused();
+  await expect(calendar.locator('tbody [tabindex="0"]')).toHaveCount(1);
+  await expect(day).toHaveAttribute("tabindex", "0");
+  await page.keyboard.press("Space");
+  await expect(output).toHaveText("Week 50, 2026 · 2026-12-07 → 2026-12-13");
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(day).toBeFocused();
+  await expect(calendar.locator("[aria-selected=true]")).toHaveCount(0);
+});
+
+test("week actions respect bounds and leave selection and navigation to the listener", async ({ page }) => {
+  const calendar = page.locator("#inline");
+  await calendar.evaluate((el) => {
+    el.display = "2025-12";
+    el.showWeekNumbers = true;
+    el.messages = { week: "Semaine" };
+    el.min = "2025-12-31";
+    el.max = "2026-01-01";
+    el.isDateDisabled = () => true;
+  });
+  await expect(calendar.locator("tbody button")).toHaveCount(0);
+  await calendar.evaluate((el) => {
+    el.weekActions = true;
+    window.events = [];
+    for (const type of ["dateactivate", "datechange", "dateinvalid", "weekactivate"]) {
+      document.addEventListener(type, (event) => {
+        window.events.push([type, event.cancelable, event.detail, el.focusedDate, el.display]);
+        el.display = "2026-01";
+      });
+    }
+  });
+  await expect(calendar.locator("tbody button")).toHaveCount(1);
+  const day = await calendar.evaluate((el) => el.focusedDate);
+  await calendar.getByRole("button", { name: "Semaine 1, 2026" }).press("Enter");
+  await expect(calendar).toHaveJSProperty("display", "2026-01");
+  expect(await page.evaluate(() => window.events)).toEqual([
+    [
+      "weekactivate",
+      false,
+      { start: "2025-12-29", end: "2026-01-04", week: 1, weekYear: 2026 },
+      day,
+      "2025-12",
+    ],
+  ]);
+  await expect(calendar).toHaveJSProperty("value", "2026-09-10");
+  await expect(calendar.locator("[data-range-start]")).toHaveCount(0);
+  await calendar.evaluate((el) => {
+    el.firstDay = 0;
+  });
+  await expect(calendar.locator(".dp-week-number")).toHaveCount(0);
+});
+
 test("the grid heading is visually hidden but keeps naming and the live region", async ({ page }) => {
   const heading = page.locator("#inline .dp-calendar-heading");
   const grid = page.locator("#inline .dp-grid");

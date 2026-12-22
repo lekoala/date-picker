@@ -272,6 +272,7 @@ Three asynchronous mechanisms remain, each narrow:
 | Kind | Events | A listener may |
 |---|---|---|
 | request — cancelable, before the commit | `dateactivate` | read the detail and call `preventDefault()` |
+| notification — no built-in selection or navigation | `weekactivate` | navigate or highlight a week |
 | notification — after the commit | `datechange`, `valuechange`, `rangechange`, synthetic `input`/`change`, `open`, `close` | read state and write new state |
 
 The host learns about an accepted activation after `dateactivate` has finished dispatching, so a `preventDefault()` from any listener, including one on an ancestor, is respected without deferring the commit.

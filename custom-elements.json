@@ -36,6 +36,9 @@
               "name": "show-week-numbers"
             },
             {
+              "name": "week-actions"
+            },
+            {
               "name": "selection"
             },
             {
@@ -110,6 +113,10 @@
             {
               "kind": "getter",
               "name": "showWeekNumbers"
+            },
+            {
+              "kind": "getter",
+              "name": "weekActions"
             },
             {
               "kind": "getter",
@@ -199,6 +206,9 @@
             },
             {
               "name": "displaychange"
+            },
+            {
+              "name": "weekactivate"
             }
           ],
           "cssProperties": [

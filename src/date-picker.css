@@ -161,6 +161,7 @@ html[dir="rtl"] .dp-month-select.dp-skin {
    included, belongs to the application, so a host design system (layered or
    not) keeps its focus and validation colors (ACCESSIBILITY.md). */
 .dp-calendar-header .dp-skin:focus-visible,
+.dp-week-action:focus-visible,
 .dp-day:focus-visible {
   outline: var(--dp-focus-width) solid var(--dp-focus);
   outline-offset: calc(var(--dp-focus-width) * -1);
@@ -328,12 +329,41 @@ html[dir="rtl"] .dp-month-select.dp-skin {
   pointer-events: none;
 }
 
+/* Let fixed table layout share the available width equally on narrow screens. */
+.dp-calendar-shell:has(.dp-week-heading) {
+  inline-size: calc(8 * var(--dp-day-size));
+}
+
+.dp-grid:has(.dp-week-heading) {
+  inline-size: 100%;
+}
+
+.dp-grid:has(.dp-week-heading) :where(th, td) {
+  inline-size: auto;
+}
+
 .dp-week-number,
 .dp-week-heading {
-  inline-size: 1.6rem !important;
   color: var(--dp-muted);
   font-size: 0.65rem;
   font-weight: 500;
+}
+
+.dp-week-action {
+  inline-size: 100%;
+  block-size: var(--dp-day-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--dp-day-radius);
+  background: transparent;
+  color: var(--dp-accent);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.dp-week-action:hover {
+  background: var(--dp-hover);
 }
 
 date-picker {

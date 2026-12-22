@@ -16,13 +16,12 @@ import {
   endOfMonth,
   getMonthWeeks,
   isDate,
-  isoWeekNumber,
   monthKey,
   stepMonthKey,
   todayISO,
 } from "./date.js";
 import { normalizeRange } from "./date-range.js";
-import { dayView } from "./day-view.js";
+import { dayView, weekDetail, weekView } from "./day-view.js";
 import { formatMonthYear, monthNames, monthYearOrder, resolveLocale, weekdayNames } from "./intl.js";
 import { getDefaultMessages, setDefaultMessages, subscribeDefaultMessages } from "./messages.js";
 import { createSession, guard } from "./session.js";
@@ -53,6 +52,25 @@ function yearOf(month) {
   return Number(month.slice(0, 4));
 }
 
+/** @param {Element} header @param {ReturnType<typeof weekView>} view */
+function renderWeekNumber(header, { start, number, name }) {
+  let button = header.querySelector("button");
+  if (!name) {
+    if (button || header.textContent !== number) header.textContent = number;
+    return;
+  }
+  if (!button) {
+    button = document.createElement("button");
+    button.type = "button";
+    button.className = "dp-week-action";
+    button.tabIndex = -1;
+    button.dataset.weekStart = start;
+    button.textContent = number;
+    header.replaceChildren(button);
+  }
+  if (button.getAttribute("aria-label") !== name) button.setAttribute("aria-label", name);
+}
+
 /**
  * Public inline calendar primitive.
  *
@@ -81,6 +99,7 @@ export class DateCalendarElement extends HTMLElement {
     "locale",
     "fixed-weeks",
     "show-week-numbers",
+    "week-actions",
     "selection",
     "month-format",
   ];
@@ -169,6 +188,7 @@ export class DateCalendarElement extends HTMLElement {
       "monthFormat",
       "fixedWeeks",
       "showWeekNumbers",
+      "weekActions",
       "controlClasses",
       "messages",
       "source",
@@ -385,6 +405,15 @@ export class DateCalendarElement extends HTMLElement {
 
   set showWeekNumbers(value) {
     this.toggleAttribute("show-week-numbers", Boolean(value));
+  }
+
+  /** @public */
+  get weekActions() {
+    return this.hasAttribute("week-actions");
+  }
+
+  set weekActions(value) {
+    this.toggleAttribute("week-actions", Boolean(value));
   }
 
   /**
@@ -799,6 +828,11 @@ export class DateCalendarElement extends HTMLElement {
   #onClick(event) {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    if (target instanceof HTMLButtonElement && target.dataset.weekStart) {
+      const detail = weekDetail(target.dataset.weekStart);
+      this.dispatchEvent(new CustomEvent("weekactivate", { detail, bubbles: true }));
+      return;
+    }
     const nav = target.closest("[data-calendar-action]");
     if (nav instanceof HTMLButtonElement) {
       const action = nav.dataset.calendarAction;
@@ -859,7 +893,22 @@ export class DateCalendarElement extends HTMLElement {
   /** @param {KeyboardEvent} event */
   #onKeyDown(event) {
     const target = event.target;
+    if (target instanceof HTMLButtonElement && target.dataset.weekStart) {
+      if (event.key === "Escape" || event.key === "F2") {
+        event.preventDefault();
+        this.focusGrid();
+      }
+      return;
+    }
     if (!(target instanceof HTMLTableCellElement) || !target.matches(".dp-day[data-date]")) return;
+    if (event.key === "F2") {
+      const button = target.parentElement?.querySelector(".dp-week-action");
+      if (button instanceof HTMLButtonElement) {
+        event.preventDefault();
+        button.focus();
+      }
+      return;
+    }
     const date = target.dataset.date || this.focusedDate;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -1037,15 +1086,13 @@ export class DateCalendarElement extends HTMLElement {
 
     const weeks = this.#weeks();
     const gridKey = `${weeks[0]?.[0]}/${weeks.length}/${showWeeks}`;
+    const active = this.ownerDocument.activeElement;
+    const gridFocused = active && dom.body.contains(active);
     if (gridKey !== this.#gridKey) {
-      const active = this.ownerDocument.activeElement;
-      const dayFocused = active instanceof HTMLElement && dom.body.contains(active);
       this.#gridKey = gridKey;
       dom.body.innerHTML = weeks
         .map((week) => {
-          const weekNumber = showWeeks
-            ? `<th scope="row" class="dp-week-number">${isoWeekNumber(week[0])}</th>`
-            : "";
+          const weekNumber = showWeeks ? '<th scope="row" class="dp-week-number"></th>' : "";
           const cells = week
             .map(
               (date, index) =>
@@ -1055,17 +1102,25 @@ export class DateCalendarElement extends HTMLElement {
           return `<tr>${weekNumber}${cells}</tr>`;
         })
         .join("");
-      // Replacing a focused cell loses focus to the body. A notification
-      // listener may already have moved it elsewhere by the next microtask.
-      if (dayFocused) {
-        this.#queueFocus(() => {
-          if (this.ownerDocument.activeElement === this.ownerDocument.body) this.focusGrid();
-        });
-      }
     }
 
     const min = this.min;
     const max = this.max;
+    if (showWeeks) {
+      const headers = dom.body.querySelectorAll(".dp-week-number");
+      const actions = this.weekActions;
+      const label = this.messages.week;
+      weeks.forEach((week, index) => {
+        renderWeekNumber(headers[index], weekView(week, actions, min, max, label));
+      });
+    }
+    // A row rebuild or a week button becoming passive can drop focus to body.
+    // Yield to a notification listener that already moved it elsewhere.
+    if (gridFocused && !dom.body.contains(active)) {
+      this.#queueFocus(() => {
+        if (this.ownerDocument.activeElement === this.ownerDocument.body) this.focusGrid();
+      });
+    }
     this.#renderedStates.clear();
     for (const cell of dom.body.querySelectorAll(".dp-day[data-date]")) {
       if (!(cell instanceof HTMLElement)) continue;

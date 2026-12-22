@@ -115,6 +115,9 @@ export declare class DateCalendarElement extends HTMLElement {
     /** @public */
     get showWeekNumbers(): boolean;
     set showWeekNumbers(value: boolean);
+    /** @public */
+    get weekActions(): boolean;
+    set weekActions(value: boolean);
     /**
      * Author classes for header controls; omitted roles follow current global defaults.
      * @public

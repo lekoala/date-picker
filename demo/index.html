@@ -35,6 +35,8 @@
     .availability i.anchor { border-radius: 0; background: CanvasText; }
     .mini-wrap { display: grid; grid-template-columns: minmax(14rem, 16rem) 1fr; gap: 1rem; align-items: start; }
     #inline { --dp-weekend-color: #08736b; }
+    #weeks { --dp-bg: Canvas; --dp-fg: CanvasText; --dp-accent: light-dark(#08736b, #70e1d1); --dp-accent-fg: light-dark(white, #102521); }
+    #weeks-state { font-size: .875rem; text-wrap: balance; }
     /* Only the compact navigator's shell/grid stretch relies on internal classes. */
     #mini {
       max-inline-size: 228px;
@@ -200,6 +202,14 @@
         <button type="submit">Submit</button>
       </form>
       <output id="solo-state">submitted values appear here</output>
+    </section>
+
+    <section class="card">
+      <h2>13. Highlight an ISO week</h2>
+      <p>Click a week number to highlight Monday through Sunday. The demo uses <code>weekactivate</code> to set <code>highlightedRange</code>.</p>
+      <date-calendar id="weeks" display="2026-12" selection="none" show-week-numbers week-actions aria-describedby="weeks-help"></date-calendar>
+      <p class="hint" id="weeks-help">From a day, press <kbd>F2</kbd> to focus its week number, <kbd>Enter</kbd> to highlight it and <kbd>Esc</kbd> to return.</p>
+      <output id="weeks-state"></output>
     </section>
 
     <section class="card" style="grid-column: 1 / -1;">

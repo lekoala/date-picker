@@ -119,7 +119,8 @@ does not implicitly select a date.
 | `onChangeToInput` | `valuechange`, or native input/change events as appropriate |
 | `onClickArrow`, `onClickMonth`, `onClickYear` | `displaychange` if the intent is to observe navigation |
 | `onShow`, `onHide` | `open`, `close` on `<date-picker>` |
-| `onClickWeekDay`, `onClickWeekNumber` | No equivalent interactive header callback |
+| `onClickWeekNumber` | `show-week-numbers week-actions` and [`weekactivate`](API.md#weekactivate) on the inline calendar |
+| `onClickWeekDay` | No equivalent interactive weekday header callback |
 
 Do not mechanically map `dateMin` to `min`: Vanilla Calendar Pro distinguishes
 dates that are not rendered from dates that are rendered but disabled.
@@ -416,7 +417,7 @@ Keep Vanilla Calendar Pro for use cases depending on:
 - multiple months displayed together and compact selectable week strips;
 - built-in month-to-week collapse, swipe and animated navigation;
 - dedicated month/year-only selection;
-- interactive week-number and weekday headers;
+- interactive weekday headers;
 - rich built-in day popups, range tooltips, arbitrary internal layouts;
 - the custom time picker and broad legacy-browser support.
 

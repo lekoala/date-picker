@@ -37,6 +37,14 @@ Weekday headings use visible short labels plus a full `abbr` value.
 | Shift+PageUp | same/clamped day in previous year |
 | Shift+PageDown | same/clamped day in next year |
 | Enter / Space | activate focused date |
+| F2 on a day | focus its week button, when available |
+| Enter / Space on a week button | activate the week |
+| F2 / Escape on a week button | return to the roving day |
+
+With `show-week-numbers week-actions`, each actionable row header contains a native
+button named using `messages.week`, the ISO number and week year. Buttons have
+`tabindex="-1"`. Provide a visible F2 hint as in the demo. Check shortcut
+discovery, row announcements and return focus with NVDA and VoiceOver before release.
 
 Moving focus never changes selection. Each cell that actually receives focus dispatches `datefocus`, so an application can follow keyboard navigation without reading internal DOM classes; hover never dispatches it, and assigning `focusedDate` without moving focus stays silent.
 

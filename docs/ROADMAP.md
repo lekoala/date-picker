@@ -56,9 +56,9 @@ on small screens. Scope this work to inline `<date-calendar>`.
   week at a time and load availability for the seven visible days.
 - [ ] **Month/week toggle** — demonstrate an application-owned button that
   switches views while preserving the focused date and selected value.
-- [ ] **Optional ISO week actions** — let users open a week in a linked agenda
-  without selecting a day. Verify keyboard and screen reader access before
-  shipping. Keep week numbers informational by default.
+- [x] **Optional ISO week actions** — [`week-actions` and `weekactivate`](API.md#weekactivate)
+  let an application open or highlight a week. Week numbers remain informational by default.
+- [ ] Verify week button discovery and row announcements with NVDA and VoiceOver before release.
 - [ ] **Swipe experiment** — test horizontal paging on mobile alongside
   vertical scrolling, zoom and day taps. Keep buttons and keyboard navigation
   available.
