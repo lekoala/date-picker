@@ -46,8 +46,8 @@ agenda.addEventListener("calendar:datechange", (event) => {
 });
 ```
 
-Initialize the keyboard target once so the first collapse shows the agenda's
-week. On later agenda changes, set only `display`. The calendar keeps the
+Initialize the keyboard target on the agenda's week. In the expanded
+navigator, later agenda changes set only `display`. The calendar keeps the
 keyboard target in the displayed month. Keep the agenda anchor in application
 state and mark it through `dateState` and `renderDay`.
 
@@ -89,7 +89,27 @@ The button owns the presentation. CSS follows the one tabbable day, even
 when keyboard focus is on the button. Up and Down on a day move by one week.
 The header and source still work by month. Toggling preserves the keyboard
 target, selection and agenda date. Expand to browse other weeks by touch.
-This recipe uses the current table structure and requires no calendar option.
+
+**Compatibility.** The generated `tbody tr` structure is internal. Browser
+tests cover this recipe in the demo, but the row selectors are not a public
+styling contract. Recheck them when upgrading the package.
+
+**External agenda navigation.** With only the `display` assignment above,
+the collapsed row follows the mini calendar's keyboard target. Moving the
+agenda from September 3 to September 24 can leave its marker off screen.
+To show the agenda's week, the demo adds this block after setting
+`mini.display` in the `calendar:datechange` listener:
+
+```js
+if (toggle.ariaExpanded === "false" && !mini.matches(":focus-within")) {
+  mini.focusedDate = anchorDate;
+}
+```
+
+This updates the keyboard target without moving DOM focus or selecting a
+date. While the user is navigating inside the mini calendar, the demo keeps
+the current target within the displayed month. Omit the block if the mini
+calendar should always keep its own browsing position.
 
 The demo adds an optional 200 ms slide for six fixed rows of equal height
 with no row gap. It clips the grid and translates the rows behind the weekday

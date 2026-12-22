@@ -166,7 +166,7 @@ miniToggle.addEventListener("click", () => {
 });
 const agenda = document.getElementById("agenda");
 let anchorDate = agenda.getAttribute("date");
-// Start on the agenda's week, then let the user move the keyboard target independently.
+// Start on the agenda's week without moving DOM focus.
 mini.focusDate(anchorDate, { moveFocus: false });
 mini.dateState = (date) => ({
   description: date === anchorDate ? "Date shown in the agenda" : "Go to this date",
@@ -196,5 +196,9 @@ mini.addEventListener("dateactivate", (event) => {
 });
 agenda.addEventListener("calendar:datechange", (event) => {
   anchorDate = event.detail.date.toString();
+  // Refresh the marker even for a move within the same month.
   mini.display = anchorDate.slice(0, 7);
+  if (miniToggle.ariaExpanded === "false" && !mini.matches(":focus-within")) {
+    mini.focusedDate = anchorDate;
+  }
 });

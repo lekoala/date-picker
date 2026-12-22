@@ -10,6 +10,7 @@
 
 ### Changed
 
+- The collapsed mini-calendar demo follows external agenda navigation when focus is outside the mini calendar.
 - Calendars with ISO week numbers now share the available width equally across all eight columns.
 - Calendar rows now default to zero spacing. Hover and single-date selection fills are inset by 2px, keeping the full 44px target and continuous range bands. Set `--dp-row-gap: 0.375rem` to restore the previous row spacing.
 - The mini-calendar demo shades weekends continuously across weeks using `data-weekend`.

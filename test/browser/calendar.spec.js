@@ -694,6 +694,26 @@ test("collapsing the mini calendar follows the keyboard target without moving th
   await expect(page.locator("#agenda")).toHaveAttribute("date", "2026-10-08");
 });
 
+test("the collapsed mini follows external agenda navigation without taking focus", async ({ page }) => {
+  const mini = page.locator("#mini");
+  const toggle = page.locator("#mini-toggle");
+  await toggle.press("Space");
+  await expect(mini.locator("tbody tr:visible")).toHaveCount(1);
+  for (const date of ["2026-09-24", "2026-10-21"]) {
+    await page.locator("#agenda").evaluate((agenda, date) => agenda.gotoDate(date), date);
+    await expect(mini).toHaveJSProperty("focusedDate", date);
+    await expect(mini.locator(`[data-date="${date}"] .anchor`)).toBeInViewport();
+    await expect(toggle).toBeFocused();
+    await expect(mini).toHaveJSProperty("value", "");
+  }
+  const day = mini.locator('[data-date="2026-10-21"]');
+  await day.focus();
+  await page.locator("#agenda").evaluate((agenda) => agenda.gotoDate("2026-10-07"));
+  await expect(page.locator("#agenda")).toHaveAttribute("date", "2026-10-07");
+  await expect(mini).toHaveJSProperty("focusedDate", "2026-10-21");
+  await expect(day).toBeFocused();
+});
+
 test("reduced motion collapses the mini calendar immediately", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const mini = page.locator("#mini");
