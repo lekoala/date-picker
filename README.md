@@ -282,6 +282,7 @@ Deliberately out of scope:
 - [Roadmap](docs/ROADMAP.md)
 - [Calendar integration](docs/CALENDAR-INTEGRATION.md)
 - [Flatpickr/Formidable migration](docs/MIGRATION-FLATPICKR.md)
+- [Vanilla Calendar Pro migration](docs/MIGRATING_FROM_VANILLA_CALENDAR_PRO.md)
 
 ### Host control classes
 

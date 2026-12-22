@@ -74,6 +74,10 @@ Contract 0.7 (`docs/ARCHITECTURE.md` §11): commits are synchronous and loading 
 - Distribution hygiene: generated declarations no longer ship the orphaned `session.d.ts`, the unreachable `dateParts` export is removed, and the unused `temporal-polyfill` dev dependency is dropped (the demo calendar bundle carries its own).
 - The CSS minifier is now string-aware (quoted `content`/`url()` values survive verbatim), and the manifest/type generators fail loudly when their expected source shapes stop matching.
 
+### Docs
+
+- Added `docs/MIGRATING_FROM_VANILLA_CALENDAR_PRO.md`, covering component selection, option mapping, availability rules, ranges, time companions, scheduler integration and the migration checklist, linked from the README docs list.
+
 ## 0.6.4 — 2026-11-27
 
 ### Fixed
