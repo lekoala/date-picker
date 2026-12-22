@@ -7,6 +7,7 @@ const BANNER = `/*** @lekoala/date-picker v${version} - https://github.com/lekoa
 mkdirSync("dist", { recursive: true });
 
 const css = readFileSync("src/date-picker.css", "utf8");
+const minifiedCss = await minifyCss(css);
 
 async function bundle(entry, outfile, minify, options = {}) {
   const result = await Bun.build({
@@ -35,7 +36,7 @@ await bundle("scripts/standalone.js", "date-picker.standalone.min.js", true, {
       name: "minified-css-text",
       setup(build) {
         build.onLoad({ filter: /\.css$/ }, () => ({
-          contents: `export default ${JSON.stringify(minifyCss(css))};`,
+          contents: `export default ${JSON.stringify(minifiedCss)};`,
           loader: "js",
         }));
       },
@@ -44,4 +45,4 @@ await bundle("scripts/standalone.js", "date-picker.standalone.min.js", true, {
 });
 
 copyFileSync("src/date-picker.css", "dist/date-picker.css");
-writeFileSync("dist/date-picker.min.css", `${minifyCss(css)}\n`);
+writeFileSync("dist/date-picker.min.css", `${minifiedCss}\n`);

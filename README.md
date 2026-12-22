@@ -198,7 +198,7 @@ If a previous `bun run dev` is still holding port `4859`, clear it with `bun run
 
 Tooling is aligned with the current LeKoala component repos:
 
-- Bun 1.4.3
+- Bun 1.5.0
 - TypeScript 7.0.2 (`checkJs` + declaration emit)
 - Biome 2.5.15
 - Playwright 1.64.0

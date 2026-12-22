@@ -1,61 +1,36 @@
 /**
- * String-aware CSS minifier: strip comments and layout whitespace only.
+ * Grammar-aware CSS minifier backed by Bun's CSS bundler/minifier.
  *
- * Quoted strings are passed through verbatim, so `content`, `url()` and
- * attribute selectors can never be corrupted by the whitespace/comment
- * passes. Outside strings the historical regex behavior is preserved:
- * collapse whitespace runs, drop spaces around `{ } ; , >`, and drop the
- * trailing `;` before `}`. (Bun's CSS bundler lowers modern syntax for old
- * engines, which makes the output larger for a package that needs Popover.)
+ * Strings, `url()` and attribute selectors are parsed as CSS, so comment and
+ * whitespace passes can never corrupt quoted content. Bun 1.5 keeps modern
+ * syntax (`:where`, `:has`, `color-mix`, logical properties) instead of
+ * lowering it, which is what this Popover-era package ships.
  * @param {string} css
- * @returns {string}
+ * @returns {Promise<string>}
  */
-export function minifyCss(css) {
-  /** @type {{text: string, string: boolean}[]} */
-  const tokens = [];
-  let current = "";
-  let i = 0;
-  while (i < css.length) {
-    const ch = css[i];
-    if (ch === '"' || ch === "'") {
-      if (current) {
-        tokens.push({ text: current, string: false });
-        current = "";
-      }
-      let literal = ch;
-      i++;
-      while (i < css.length) {
-        const c = css[i];
-        literal += c;
-        i++;
-        if (c === "\\" && i < css.length) {
-          literal += css[i];
-          i++;
-        } else if (c === ch) {
-          break;
-        }
-      }
-      tokens.push({ text: literal, string: true });
-      continue;
-    }
-    if (ch === "/" && css[i + 1] === "*") {
-      const end = css.indexOf("*/", i + 2);
-      i = end === -1 ? css.length : end + 2;
-      continue;
-    }
-    current += ch;
-    i++;
+export async function minifyCss(css) {
+  const result = await Bun.build({
+    entrypoints: ["date-picker.css"],
+    minify: true,
+    target: "browser",
+    // Keep references to external assets verbatim: the stylesheet is shipped
+    // as plain CSS, not as a bundle with rewritten asset URLs.
+    external: ["*"],
+    plugins: [
+      {
+        name: "inline-css",
+        setup(build) {
+          build.onResolve({ filter: /^date-picker\.css$/ }, () => ({
+            path: "date-picker.css",
+            namespace: "inline-css",
+          }));
+          build.onLoad({ filter: /.*/, namespace: "inline-css" }, () => ({ contents: css, loader: "css" }));
+        },
+      },
+    ],
+  });
+  if (!result.success) {
+    throw new Error(result.logs.map(String).join("\n"));
   }
-  if (current) tokens.push({ text: current, string: false });
-  return tokens
-    .map((token) =>
-      token.string
-        ? token.text
-        : token.text
-            .replace(/\s+/g, " ")
-            .replace(/\s*([{};,>])\s*/g, "$1")
-            .replace(/;}/g, "}"),
-    )
-    .join("")
-    .trim();
+  return (await result.outputs[0].text()).trim();
 }

@@ -193,7 +193,7 @@ Record every user-facing change in the `Unreleased` section of `CHANGELOG.md` in
 
 A test passing on `src/` does not validate what ships. Source, bundles, standalone build, types and minified CSS must expose the same contract (`bun run test:dist`).
 
-`build.js` minifies CSS with regexes that do not understand strings or `url()`. If the CSS gains quoted `content`, URLs or comments inside strings, add a fixture or switch to a grammar-aware minifier.
+`scripts/minify-css.js` uses Bun's grammar-aware CSS minifier. Keep the string/URL/comment fixtures in `test/unit/minify-css.test.js` covering quoted `content`, URLs and comments inside strings.
 
 Release rule: `prepublishOnly` only runs `verify`. Publish only after `bun run check:all` (all browser engines + dist) passes locally or in CI.
 

@@ -180,7 +180,7 @@ function escapeRegExp(value) {
  * `mask` is the entry mask for patterns that are exactly
  * `group separator group separator group` with a shared, simple separator.
  * Locales whose numeric format embeds spaces or a suffix (for example
- * `ko-KR` → `2026. 09. 06.`) keep plain typing: no `mask`, no auto separators.
+ * `hu-HU` → `2026. 09. 06.`) keep plain typing: no `mask`, no auto separators.
  * @param {string} [locale]
  */
 export function createDateAdapter(locale = "") {
@@ -208,7 +208,7 @@ export function createDateAdapter(locale = "") {
       if (part.type === "day" || part.type === "month") return "(\\d{1,2})";
       if (part.type === "year") return "(\\d{4})";
       // Literals keep their own spacing, so a run of blanks becomes an optional
-      // separator: locales such as ko-KR ("2026. 09. 06.") or bg-BG ("... г.")
+      // separator: locales such as hu-HU ("2026. 09. 06.") or bg-BG ("... г.")
       // format with spaces the user may omit or retype.
       const literal = normalizeDigits(part.value, resolved, { trim: false });
       return escapeRegExp(literal).replace(/\s+/g, "\\s*");

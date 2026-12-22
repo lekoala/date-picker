@@ -10,6 +10,8 @@
 
 - Calendar rows now default to zero spacing. Hover and single-date selection fills are inset by 2px, keeping the full 44px target and continuous range bands. Set `--dp-row-gap: 0.375rem` to restore the previous row spacing.
 - The mini-calendar demo shades weekends continuously across weeks using `data-weekend`.
+- Tooling updated to Bun 1.5.0.
+- `dist/date-picker.min.css` and the standalone bundle now use Bun's grammar-aware CSS minifier. Modern syntax is preserved and the shipped stylesheet shrinks by about 5%.
 
 ### Fixed
 

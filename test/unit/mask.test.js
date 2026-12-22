@@ -28,7 +28,7 @@ test("the adapter exposes the length of one complete value as the field bound", 
   expect(createDateAdapter("sv-SE").entryLength).toBe(10);
   // Bidi marks and spaced literals widen the bound with the format itself.
   expect(createDateAdapter("ar-EG").entryLength).toBe(12);
-  expect(createDateAdapter("ko-KR").entryLength).toBe(13);
+  expect(createDateAdapter("hu-HU").entryLength).toBe(13);
 });
 
 test("only drafts the mask could have produced are re-rendered", () => {
@@ -115,8 +115,8 @@ test("the adapter accepts separator variants and compact entry without guessing 
 });
 
 test("formats with embedded literals keep plain typing", () => {
-  const korean = createDateAdapter("ko-KR");
-  expect(korean.mask).toBeNull();
-  expect(korean.parse("2026. 09. 06.")).toBe("2026-09-06");
-  expect(korean.parse("2026-09-06")).toBe("2026-09-06");
+  const hungarian = createDateAdapter("hu-HU");
+  expect(hungarian.mask).toBeNull();
+  expect(hungarian.parse("2026. 09. 06.")).toBe("2026-09-06");
+  expect(hungarian.parse("2026-09-06")).toBe("2026-09-06");
 });

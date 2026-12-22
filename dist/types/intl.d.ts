@@ -32,7 +32,7 @@ export declare function weekdayNames(locale?: string, firstDay?: number, style?:
  * `mask` is the entry mask for patterns that are exactly
  * `group separator group separator group` with a shared, simple separator.
  * Locales whose numeric format embeds spaces or a suffix (for example
- * `ko-KR` → `2026. 09. 06.`) keep plain typing: no `mask`, no auto separators.
+ * `hu-HU` → `2026. 09. 06.`) keep plain typing: no `mask`, no auto separators.
  * @param {string} [locale]
  */
 export declare function createDateAdapter(locale?: string): {
