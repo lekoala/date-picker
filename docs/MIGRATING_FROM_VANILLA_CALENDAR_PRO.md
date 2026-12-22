@@ -5,6 +5,10 @@ the 3.4.3 source tree), `@lekoala/date-picker` 0.7.x and
 `@lekoala/calendar` 0.6.x. Older Vanilla Calendar Pro releases use different
 option shapes; consult their versioned documentation before applying the examples.
 
+**Version note.** The ISO week actions and animated mini-calendar demo are
+in [Unreleased](../CHANGELOG.md#unreleased). The 0.7.0 calendar
+displays ISO week numbers as labels only.
+
 **Choose the right component first.** This is not a drop-in replacement.
 Vanilla Calendar Pro is primarily a date/time picker. The LeKoala packages
 separate civil-date selection from event and resource scheduling.
@@ -15,9 +19,11 @@ separate civil-date selection from event and resource scheduling.
 | Editing a date in a form | `<date-picker>` |
 | Choosing the start and end of a period | `<date-picker range>` |
 | Choosing a date and a time | `<date-picker>` with a native time input |
+| Choosing an available appointment time | [`@lekoala/slot-picker`](CALENDAR-INTEGRATION.md#choosing-an-appointment-slot) |
 | Navigating an event agenda from a mini month | `<date-calendar selection="none">` + `<calendar-view>` |
+| Saving space above an agenda | [Collapse the mini calendar to the focused week](CALENDAR-INTEGRATION.md#collapse-to-the-focused-week) |
 | Displaying and interacting with scheduled events | `<calendar-view>` |
-| Arbitrary multi-date selection, adjacent months, inline range selection or a compact selectable week strip | No equivalent out of the box; keep Vanilla Calendar Pro if these are required |
+| Arbitrary multi-date selection, adjacent months, inline range selection or a week strip with weekly paging | No built-in equivalent |
 
 ## 1. Install and initialize
 
@@ -93,7 +99,10 @@ does not implicitly select a date.
 | --- | --- |
 | `type: "default"` | `<date-calendar>` (month grid) |
 | `type: "month"` / `"year"` | Native header controls navigate; no standalone month/year value selector |
-| `type: "week"` / `"multiple"` | No equivalent |
+| `type: "week"` | The [compact demo](CALENDAR-INTEGRATION.md#collapse-to-the-focused-week) shows one row. Header arrows and availability loading remain monthly. |
+| `type: "multiple"` | No built-in side-by-side months |
+| `enableCollapse` | Application-owned button and CSS in the inline demo, including an optional slide animation |
+| `enableSwipe` | No built-in swipe navigation |
 | `inputMode: true` | `<date-picker>` wrapping an authored text input |
 | `openOnFocus` | `open-on-focus` on `<date-picker>` |
 | `positionToInput` | `placement` (`top`/`right`/`bottom`/`left` with optional `-start`/`-end`, default `bottom-end`, RTL-aware alignment, flips/shifts to fit the viewport) |
@@ -119,7 +128,7 @@ does not implicitly select a date.
 | `onChangeToInput` | `valuechange`, or native input/change events as appropriate |
 | `onClickArrow`, `onClickMonth`, `onClickYear` | `displaychange` if the intent is to observe navigation |
 | `onShow`, `onHide` | `open`, `close` on `<date-picker>` |
-| `onClickWeekNumber` | `show-week-numbers week-actions` and [`weekactivate`](API.md#weekactivate) on the inline calendar |
+| `onClickWeekNumber` | `show-week-numbers week-actions` and [`weekactivate`](API.md#weekactivate) on a Monday-first inline calendar (unreleased) |
 | `onClickWeekDay` | No equivalent interactive weekday header callback |
 
 Do not mechanically map `dateMin` to `min`: Vanilla Calendar Pro distinguishes
@@ -349,6 +358,22 @@ keyboard focus; the agenda owns the displayed date; neither needs a duplicate
 selected form value. Use `dateState` / `renderDay` if you want to decorate
 the current agenda anchor or active week.
 
+To open an ISO week in the agenda, add `week-actions` to the inline calendar
+above and listen for [`weekactivate`](API.md#weekactivate). The event provides
+the Monday and Sunday dates, ISO week number and week year. The application
+can navigate to Monday without selecting a day or changing a form field.
+
+```js
+mini.addEventListener("weekactivate", ({ detail }) => {
+  void agenda.gotoDate(detail.start);
+});
+```
+
+For a shorter navigator, see the [collapse recipe](CALENDAR-INTEGRATION.md#collapse-to-the-focused-week).
+The demo slides six fixed rows behind the weekday headings until only the
+focused week remains. The CSS relies on internal table structure. Recheck
+its selectors when upgrading.
+
 See [RECIPES.md](https://github.com/lekoala/calendar/blob/master/docs/RECIPES.md) for more composition patterns.
 
 ## 7. When annotations become actual events
@@ -411,19 +436,18 @@ See [MIGRATING_FROM_FULLCALENDAR.md](https://github.com/lekoala/calendar/blob/ma
 
 ## 8. Know what you are leaving behind
 
-Keep Vanilla Calendar Pro for use cases depending on:
+If you only need clickable ISO week numbers or a shorter inline navigator,
+[section 6](#6-keep-mini-calendar-navigation-separate-from-scheduling) covers both.
+Keep Vanilla Calendar Pro if you depend on any of the following features:
 
 - multi-select and inline multiple-ranged selection without form fields;
-- multiple months displayed together and compact selectable week strips;
-- built-in month-to-week collapse, swipe and animated navigation;
+- multiple months displayed together;
+- a dedicated week view with arrows that step by seven days;
+- a built-in collapse control, drag-to-collapse, swipe or animated period navigation;
 - dedicated month/year-only selection;
-- interactive weekday headers;
+- clickable weekday headings such as Monday or Tuesday;
 - rich built-in day popups, range tooltips, arbitrary internal layouts;
 - the custom time picker and broad legacy-browser support.
-
-The LeKoala approach deliberately favors native controls, explicit state,
-modern browsers, safe content hooks, and composition with separate scheduling
-and form primitives. These are trade-offs, not interchangeable APIs.
 
 ## 9. Migration checklist
 
@@ -443,6 +467,7 @@ and form primitives. These are trade-offs, not interchangeable APIs.
 - [Vanilla Calendar Pro settings](https://vanilla-calendar.pro/docs/reference/settings)
 - [Vanilla Calendar Pro actions](https://vanilla-calendar.pro/docs/reference/actions)
 - [Vanilla Calendar Pro methods](https://vanilla-calendar.pro/docs/reference/methods)
+- Vanilla Calendar Pro 3.4.3 extensions: [week view](https://github.com/uvarov-frontend/vanilla-calendar-pro/blob/d974dc46dfc58796b32af601cd78a066dd2ad1c8/docs/en/learn/type-week.mdx), [collapse](https://github.com/uvarov-frontend/vanilla-calendar-pro/blob/d974dc46dfc58796b32af601cd78a066dd2ad1c8/docs/en/learn/additional-features-collapse.mdx), [swipe](https://github.com/uvarov-frontend/vanilla-calendar-pro/blob/d974dc46dfc58796b32af601cd78a066dd2ad1c8/docs/en/learn/additional-features-swipe.mdx)
 - [@lekoala/date-picker](https://github.com/lekoala/date-picker)
 - [date-picker API](API.md)
 - [Calendar integration](CALENDAR-INTEGRATION.md)
