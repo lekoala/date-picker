@@ -158,8 +158,16 @@ weeks.addEventListener("weekactivate", (event) => highlightWeek(event.detail));
 highlightWeek({ start: "2026-12-14", end: "2026-12-20", week: 51, weekYear: 2026 });
 
 const mini = document.getElementById("mini");
+const miniToggle = document.getElementById("mini-toggle");
+miniToggle.addEventListener("click", () => {
+  const expand = miniToggle.ariaExpanded !== "true";
+  miniToggle.ariaExpanded = String(expand);
+  miniToggle.ariaLabel = expand ? "Show only the focused week" : "Show the full month";
+});
 const agenda = document.getElementById("agenda");
 let anchorDate = agenda.getAttribute("date");
+// Start on the agenda's week, then let the user move the keyboard target independently.
+mini.focusDate(anchorDate, { moveFocus: false });
 mini.dateState = (date) => ({
   description: date === anchorDate ? "Date shown in the agenda" : "Go to this date",
   anchor: date === anchorDate,

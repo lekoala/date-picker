@@ -1,4 +1,6 @@
-# Integration with @lekoala/calendar
+# Mini-calendar integrations
+
+## Navigating @lekoala/calendar
 
 The mini calendar is intentionally a consumer of the date-picker package, not a feature duplicated inside the scheduling engine.
 
@@ -27,6 +29,7 @@ const agenda = document.querySelector("#agenda");
 
 // The agenda anchor stays application state, not a model property.
 let anchorDate = agenda.getAttribute("date");
+if (anchorDate) mini.focusDate(anchorDate, { moveFocus: false });
 
 mini.dateState = (date) => ({
   description: date === anchorDate ? "Shown in the agenda" : "Navigate to this date",
@@ -43,9 +46,79 @@ agenda.addEventListener("calendar:datechange", (event) => {
 });
 ```
 
-Do not anchor the mini calendar with `mini.focusedDate = date`. `display` and `focusedDate` are deliberately coupled: `setDisplay` re-clamps the focused day into the rendered month (`calendar-model.js`), because the roving-tabbable grid cell must stay visible (ARIA grid contract). So `focusedDate` is the keyboard target, never an application anchor. Keep the anchor in your own state and decorate it through the existing `dateState` / `renderDay` seams.
+Initialize the keyboard target once so the first collapse shows the agenda's
+week. On later agenda changes, set only `display`. The calendar keeps the
+keyboard target in the displayed month. Keep the agenda anchor in application
+state and mark it through `dateState` and `renderDay`.
 
 Notice what else is missing: the mini calendar does not need a selected value. The agenda anchor is application/calendar state, not form selection state.
+
+## Collapse to the focused week
+
+On a phone, the mini calendar sits above the agenda. Card 8 of the demo lets
+the user reclaim five rows of space. Place this button immediately after
+`<date-calendar id="mini">` in the same container.
+
+```html
+<button type="button" id="mini-toggle" aria-expanded="true" aria-controls="mini" aria-label="Show only the focused week">
+  <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+    <path d="m3 10 7-4 7 4"/>
+  </svg>
+</button>
+```
+
+```js
+const toggle = document.getElementById("mini-toggle");
+toggle.addEventListener("click", () => {
+  const expand = toggle.ariaExpanded !== "true";
+  toggle.ariaExpanded = String(expand);
+  toggle.ariaLabel = expand ? "Show only the focused week" : "Show the full month";
+});
+```
+
+```css
+#mini-toggle[aria-expanded="false"] svg {
+  transform: scaleY(-1);
+}
+#mini:has(+ #mini-toggle[aria-expanded="false"]) tbody tr:not(:has(.dp-day[tabindex="0"])) {
+  display: none;
+}
+```
+
+The button owns the presentation. CSS follows the one tabbable day, even
+when keyboard focus is on the button. Up and Down on a day move by one week.
+The header and source still work by month. Toggling preserves the keyboard
+target, selection and agenda date. Expand to browse other weeks by touch.
+This recipe uses the current table structure and requires no calendar option.
+
+The demo adds an optional 200 ms slide for six fixed rows of equal height
+with no row gap. It clips the grid and translates the rows behind the weekday
+headings. The simpler rule above works for any row count and remains the
+fallback for reduced motion.
+
+## Choosing an appointment slot
+
+For booking, pair the navigator with [`@lekoala/slot-picker`](https://github.com/lekoala/slot-picker).
+It displays available times across a short date range. Load the companion
+separately and supply its availability through `days` or `source`.
+
+```html
+<date-calendar id="dates" selection="none"></date-calendar>
+<slot-picker id="slots" day-count="5"></slot-picker>
+```
+
+```js
+const dates = document.getElementById("dates");
+const slots = document.getElementById("slots");
+dates.addEventListener("dateactivate", ({ detail }) => slots.goTo(detail.date));
+slots.addEventListener("slotactivate", ({ detail }) => {
+  console.log(detail.value, detail.slot);
+});
+```
+
+Activating a date brings it into view. Only an explicit slot choice fires
+`slotactivate`. If users can enter any time, a native `<input type="time">`
+alongside the date field is sufficient.
 
 ## Active week / availability decoration
 

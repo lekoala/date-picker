@@ -37,7 +37,17 @@
     #inline { --dp-weekend-color: #08736b; }
     #weeks { --dp-bg: Canvas; --dp-fg: CanvasText; --dp-accent: light-dark(#08736b, #70e1d1); --dp-accent-fg: light-dark(white, #102521); }
     #weeks-state { font-size: .875rem; text-wrap: balance; }
-    /* Only the compact navigator's shell/grid stretch relies on internal classes. */
+    #mini-toggle {
+      display: grid; place-items: center;
+      width: min(100%, 228px); min-height: 2rem;
+      border: 0; border-radius: .375rem; background: transparent;
+      color: color-mix(in srgb, CanvasText 65%, Canvas); cursor: pointer;
+    }
+    #mini-toggle:is(:hover, :focus-visible) { color: CanvasText; background: color-mix(in srgb, CanvasText 5%, Canvas); }
+    #mini-toggle[aria-expanded="false"] svg { transform: scaleY(-1); }
+    #mini:has(+ #mini-toggle[aria-expanded="false"]) tbody tr:not(:has(.dp-day[tabindex="0"])) {
+      display: none;
+    }
     #mini {
       max-inline-size: 228px;
       --dp-day-size: 1.75rem;
@@ -53,6 +63,26 @@
     #mini .dp-calendar-shell, #mini .dp-grid { width: 100%; }
     #mini td[data-weekend] {
       background: color-mix(in srgb, CanvasText 8%, Canvas);
+    }
+    /* Slide the six fixed rows behind the headings. Keep keyboard moves instant. */
+    @media (prefers-reduced-motion: no-preference) {
+      #mini-toggle svg { transition: transform 200ms ease; }
+      #mini .dp-calendar-shell { display: flow-root; overflow: clip; }
+      #mini .dp-calendar-header, #mini thead { position: relative; z-index: 1; background: Canvas; }
+      #mini .dp-grid { transition: margin-bottom 200ms ease; }
+      #mini:not(:focus-within) tbody { transition: transform 200ms ease; }
+      #mini:has(+ #mini-toggle[aria-expanded="false"]):has(tbody tr:nth-child(6)) {
+        & .dp-grid { margin-bottom: calc(-5 * var(--dp-day-size)); }
+        & tbody { transform: translateY(calc(var(--offset, 0) * var(--dp-day-size))); }
+        & tbody:has(tr:nth-child(2) [tabindex="0"]) { --offset: -1; }
+        & tbody:has(tr:nth-child(3) [tabindex="0"]) { --offset: -2; }
+        & tbody:has(tr:nth-child(4) [tabindex="0"]) { --offset: -3; }
+        & tbody:has(tr:nth-child(5) [tabindex="0"]) { --offset: -4; }
+        & tbody:has(tr:nth-child(6) [tabindex="0"]) { --offset: -5; }
+        & tbody tr:not(:has(.dp-day[tabindex="0"])) {
+          display: table-row; visibility: hidden; transition: visibility 0s 200ms; pointer-events: none;
+        }
+      }
     }
     .calendar-agenda { min-block-size: 16rem; padding: .6rem; border: 1px dashed color-mix(in srgb, CanvasText 30%, Canvas); border-radius: .6rem; }
     .calendar-agenda calendar-view { min-block-size: 14rem; }
@@ -214,9 +244,14 @@
 
     <section class="card" style="grid-column: 1 / -1;">
       <h2>8. Mini calendar → @lekoala/calendar</h2>
-      <p><code>dateactivate</code> navigates a real <code>&lt;calendar-view&gt;</code>; the agenda anchors the mini display back.</p>
+      <p>Show only the focused week to make room for the agenda. Use ↑ and ↓ on a day to move by week. The header still changes months. Activate a day to navigate the agenda.</p>
       <div class="mini-wrap">
-        <date-calendar id="mini" display="2026-09" selection="none" fixed-weeks show-week-numbers month-format="short"></date-calendar>
+        <div>
+          <date-calendar id="mini" display="2026-09" selection="none" fixed-weeks show-week-numbers month-format="short"></date-calendar>
+          <button type="button" id="mini-toggle" aria-expanded="true" aria-controls="mini" aria-label="Show only the focused week">
+            <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 7-4 7 4"/></svg>
+          </button>
+        </div>
         <div class="calendar-agenda">
           <calendar-view id="agenda" view="month" date="2026-09-03"></calendar-view>
         </div>

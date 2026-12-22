@@ -40,6 +40,15 @@ For a navigator that should not own a selection:
 </script>
 ```
 
+The [mini-calendar demo](docs/CALENDAR-INTEGRATION.md#collapse-to-the-focused-week) shows how to collapse the month to one row with CSS. The header still navigates by month.
+
+### Companion components
+
+- Use [`@lekoala/slot-picker`](https://github.com/lekoala/slot-picker) when someone needs to choose an available appointment time. A [mini calendar can bring a date into view](docs/CALENDAR-INTEGRATION.md#choosing-an-appointment-slot) before the user chooses a slot.
+- Use [`@lekoala/calendar`](docs/CALENDAR-INTEGRATION.md) to display an agenda and its events.
+
+Both companions are optional.
+
 ### `<date-picker>`
 
 A composition around a real editable text input. The user sees and edits a short locale-aware numeric date while form submission stays canonical ISO.

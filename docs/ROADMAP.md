@@ -52,10 +52,8 @@ Give the [mini calendar (U3)](USE_CASES.md#u3--mini-calendar-navigator) a
 compact view so people can browse dates and keep more of their agenda visible
 on small screens. Scope this work to inline `<date-calendar>`.
 
-- [ ] **Week view** — show the week containing the focused date, step one
-  week at a time and load availability for the seven visible days.
-- [ ] **Month/week toggle** — demonstrate an application-owned button that
-  switches views while preserving the focused date and selected value.
+- [x] **Collapse to the focused week** — the [mini-calendar demo](CALENDAR-INTEGRATION.md#collapse-to-the-focused-week)
+  uses a button and CSS to hide other rows while preserving monthly navigation and loading.
 - [x] **Optional ISO week actions** — [`week-actions` and `weekactivate`](API.md#weekactivate)
   let an application open or highlight a week. Week numbers remain informational by default.
 - [ ] Verify week button discovery and row announcements with NVDA and VoiceOver before release.
@@ -68,6 +66,8 @@ on small screens. Scope this work to inline `<date-calendar>`.
 These should require a separate proposal, not opportunistic growth:
 
 - custom time-picker UI;
+- independent week paging and loading. For appointment availability across several days,
+  use [`@lekoala/slot-picker`](CALENDAR-INTEGRATION.md#choosing-an-appointment-slot);
 - combined datetime values;
 - single-grid visual **selection** interaction (the band itself is core presentation via `calendar.highlightedRange`);
 - month-as-value picker;

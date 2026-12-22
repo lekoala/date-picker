@@ -4,6 +4,7 @@
 
 ### Added
 
+- The mini-calendar demo slides the month under the weekday headings to show only the focused week. It collapses instantly with reduced motion. The integration guide also shows how to navigate an optional `@lekoala/slot-picker` from a date.
 - Inline calendars with `show-week-numbers` can opt into `week-actions`. Click a number or press F2 from a day and then Enter or Space to emit `weekactivate` with the ISO week, week year and full date interval. The demo highlights that interval without selecting a day.
 - Calendar headers and days expose `data-weekday` and `data-weekend` for styling. Set `--dp-weekend-color` to tint Saturdays and Sundays in inline calendars and picker popups.
 

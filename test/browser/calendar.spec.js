@@ -661,6 +661,48 @@ test("a focused day keeps a visible ring in forced colors", async ({ page, brows
   expect(ring.color).not.toBe("rgba(0, 0, 0, 0)");
 });
 
+test("collapsing the mini calendar follows the keyboard target without moving the agenda", async ({
+  page,
+}) => {
+  const mini = page.locator("#mini");
+  const toggle = page.locator("#mini-toggle");
+  await expect(toggle).toHaveAccessibleName("Show only the focused week");
+  const rows = mini.locator("tbody tr:visible");
+  await mini.evaluate((calendar) => calendar.focusDate("2026-09-30"));
+  await expect(rows).toHaveCount(6);
+  await toggle.press("Space");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAccessibleName("Show the full month");
+  await expect(rows).toHaveCount(1);
+  await expect(mini.locator('[data-date="2026-09-30"]')).toBeInViewport({ ratio: 0.99 });
+  await mini.locator('[data-date="2026-09-30"]').press("ArrowRight");
+  await expect(mini.locator('[data-date="2026-10-01"]')).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  const next = mini.locator('[data-date="2026-10-08"]');
+  await expect(next).toBeFocused();
+  await expect(rows).toHaveCount(1);
+  await expect(next).toBeInViewport({ ratio: 0.99 });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(rows).toHaveCount(6);
+  await expect(next).toHaveAttribute("tabindex", "0");
+  await expect(mini).toHaveJSProperty("display", "2026-10");
+  await expect(mini).toHaveJSProperty("value", "");
+  await expect(page.locator("#agenda")).toHaveAttribute("date", "2026-09-03");
+  await next.click();
+  await expect(page.locator("#agenda")).toHaveAttribute("date", "2026-10-08");
+});
+
+test("reduced motion collapses the mini calendar immediately", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const mini = page.locator("#mini");
+  await mini.evaluate((calendar) => calendar.focusDate("2026-10-04", { moveFocus: false }));
+  await page.locator("#mini-toggle").click();
+  await expect(mini.locator("tbody tr:visible")).toHaveCount(1);
+  expect(await mini.evaluate((calendar) => calendar.getAnimations({ subtree: true }).length)).toBe(0);
+});
+
 test("selection=none navigates a real calendar-view without acquiring a value", async ({ page }) => {
   await page.click('#mini .dp-day[data-date="2026-09-10"]');
   await expect(page.locator("#agenda")).toHaveAttribute("date", "2026-09-10");
