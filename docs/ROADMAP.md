@@ -46,6 +46,23 @@ Use Formidable/Flatpickr cases as migration fixtures:
 - linked start/end fields;
 - month navigation source refresh.
 
+## 0.8 proposal — compact inline navigation
+
+Give the [mini calendar (U3)](USE_CASES.md#u3--mini-calendar-navigator) a
+compact view so people can browse dates and keep more of their agenda visible
+on small screens. Scope this work to inline `<date-calendar>`.
+
+- [ ] **Week view** — show the week containing the focused date, step one
+  week at a time and load availability for the seven visible days.
+- [ ] **Month/week toggle** — demonstrate an application-owned button that
+  switches views while preserving the focused date and selected value.
+- [ ] **Optional ISO week actions** — let users open a week in a linked agenda
+  without selecting a day. Verify keyboard and screen reader access before
+  shipping. Keep week numbers informational by default.
+- [ ] **Swipe experiment** — test horizontal paging on mobile alongside
+  vertical scrolling, zoom and day taps. Keep buttons and keyboard navigation
+  available.
+
 ## Explicitly deferred
 
 These should require a separate proposal, not opportunistic growth:
@@ -54,13 +71,12 @@ These should require a separate proposal, not opportunistic growth:
 - combined datetime values;
 - single-grid visual **selection** interaction (the band itself is core presentation via `calendar.highlightedRange`);
 - month-as-value picker;
-- multi-date;
+- multiple date selection, pending a concrete use case for non-contiguous dates;
 - recurrence;
 - timezone-aware values;
 - natural-language parsing;
 - plugin registry;
-- multiple visible months;
-- swipe gestures;
+- side-by-side months, pending a range selection use case that benefits from seeing both months at once;
 - full calendar/scheduler features.
 
 ## Open UI nomenclature reference
@@ -101,6 +117,6 @@ Cross-check our coverage against the Open UI datepicker research: <https://open-
 - **Differs on modality**: it ships a modal dialog with overlay and an explicit close button, while our popup intentionally stays non-modal (`aria-modal` absent). `docs/ACCESSIBILITY.md` still holds the open question of going modal on small/touch surfaces.
 - **Tab wrap-around**: Duet cycles focus back to the first focusable element inside the dialog. Our non-modal popup lets Tab leave the picker — decided, documented in `docs/ACCESSIBILITY.md`.
 - **Opening focus target**: Duet moves focus to the first (month) select on open; we focus the grid — a deliberate divergence (ArrowDown / trigger button enter the grid).
-- **Deferred alignments**: Duet's touch gestures and modified mobile interface map to our explicit "swipe gestures" deferral.
+- **Touch navigation**: the 0.8 proposal includes a mobile swipe experiment.
 
 Resolved without further work: popover flipping near an edge is handled by `@lekoala/floating`, so no `direction`-style prop is needed; the open-popover `Tab` contract is decide-and-document only (see above), not code.
