@@ -65,6 +65,15 @@ test.describe("packaged standalone bundle", () => {
     expect(stylesheet.cursor).toBe("pointer");
   });
 
+  test("the popup inherits the optional weekend color from the picker", async ({ page }) => {
+    await page.addStyleTag({ content: "#picker { --dp-weekend-color: #08736b; }" });
+    await page.click("#picker .dp-picker-button");
+    await expect(page.locator('#picker [data-date="2026-09-12"][data-weekend]')).toHaveCSS(
+      "color",
+      "rgb(8, 115, 107)",
+    );
+  });
+
   test("picker opens and commits through the bundle", async ({ page }) => {
     await page.click("#picker .dp-picker-button");
     await expect(page.locator("#picker .dp-picker-panel")).toBeVisible();

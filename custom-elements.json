@@ -212,6 +212,9 @@
               "name": "--dp-muted"
             },
             {
+              "name": "--dp-weekend-color"
+            },
+            {
               "name": "--dp-border"
             },
             {
@@ -444,6 +447,9 @@
             },
             {
               "name": "--dp-muted"
+            },
+            {
+              "name": "--dp-weekend-color"
             },
             {
               "name": "--dp-border"

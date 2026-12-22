@@ -34,17 +34,14 @@
     .availability i { inline-size: .32rem; block-size: .32rem; border-radius: 50%; background: currentColor; }
     .availability i.anchor { border-radius: 0; background: CanvasText; }
     .mini-wrap { display: grid; grid-template-columns: minmax(14rem, 16rem) 1fr; gap: 1rem; align-items: start; }
-    /* Card 8 compact navigator: public tokens + own marker nodes only, except
-       the shell/grid stretch and the weekend shading below. Those two depend
-       on the current table rendering (max-content shell, Mon-first columns
-       with week numbers) and are app-level integration, not guaranteed API. */
+    #inline { --dp-weekend-color: #08736b; }
+    /* Only the compact navigator's shell/grid stretch relies on internal classes. */
     #mini {
       max-inline-size: 228px;
       --dp-day-size: 1.75rem;
       --dp-gap: 0.125rem;
       --dp-header-control-size: 1.875rem;
       --dp-header-block-gap: 0;
-      --dp-row-gap: 0.125rem;
       --dp-year-inline-size: 4.25rem;
       --dp-day-radius: 0;
     }
@@ -52,7 +49,7 @@
     #mini .availability i { inline-size: 0.28rem; block-size: 0.28rem; }
     #mini .availability i.closed { background: #b3261e; }
     #mini .dp-calendar-shell, #mini .dp-grid { width: 100%; }
-    #mini td:nth-of-type(6), #mini td:nth-of-type(7) {
+    #mini td[data-weekend] {
       background: color-mix(in srgb, CanvasText 8%, Canvas);
     }
     .calendar-agenda { min-block-size: 16rem; padding: .6rem; border: 1px dashed color-mix(in srgb, CanvasText 30%, Canvas); border-radius: .6rem; }

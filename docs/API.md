@@ -35,6 +35,20 @@ The inline `<date-calendar>` is independent of Popover. Its stylesheet uses mode
 
 `focusedDate` and `highlightedRange` are properties rather than reflected attributes.
 
+### Weekend styling
+
+Day cells and weekday headings expose `data-weekday` (Sunday = 0 through
+Saturday = 6) and `data-weekend="true"` on Saturdays and Sundays, regardless
+of column order. Use these hooks for custom styles or set the optional token
+on a calendar or picker. The default colors stay unchanged. Outside-month,
+disabled, selected and range dates keep their usual colors.
+
+```css
+date-calendar, date-picker {
+  --dp-weekend-color: #08736b;
+}
+```
+
 ### `highlightedRange`
 
 Presentation-only range band. It never changes `value`, `selection` or `focusedDate`. It accepts an ordered `{ start, end }` pair of `YYYY-MM-DD` values; `end` may be empty (range in progress), and a `start === end` range renders both endpoints with a dedicated label. `null` and `{ start: "", end: "" }` reset the band. Inverted ranges and `{ start: "", end: "…" }` throw a `TypeError` — the property never reorders or guesses. Styled spans render `data-range-start="true"`, `data-in-range="true"`, `data-range-end="true"` and extend each day's `aria-label` accordingly.

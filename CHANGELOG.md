@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- Calendar headers and days expose `data-weekday` and `data-weekend` for styling. Set `--dp-weekend-color` to tint Saturdays and Sundays in inline calendars and picker popups.
+
+### Changed
+
+- Calendar rows now default to zero spacing. Hover and single-date selection fills are inset by 2px, keeping the full 44px target and continuous range bands. Set `--dp-row-gap: 0.375rem` to restore the previous row spacing.
+- The mini-calendar demo shades weekends continuously across weeks using `data-weekend`.
+
 ### Fixed
 
 - Changing `min`/`max`, `dateState`, `isDateDisabled` or `source` revalidates the current state without committing a draft still being edited; the configuration propagation is limited to the property that changed.

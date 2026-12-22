@@ -1699,8 +1699,12 @@
       const showWeeks = this.showWeekNumbers && this.firstDay === 1;
       const weekdayShort = weekdayNames(locale, this.firstDay, "short");
       const weekdayLong = weekdayNames(locale, this.firstDay, "long");
+      const columns = weekdayShort.map((_, index) => {
+        const day = (this.firstDay + index) % 7;
+        return `data-weekday="${day}"${day === 0 || day === 6 ? ' data-weekend="true"' : ""}`;
+      });
       const weekHeader = showWeeks ? `<th scope="col" class="dp-week-heading" abbr="${escapeHtml(this.messages.week)}">#</th>` : "";
-      const dayHeaders = weekdayShort.map((name, index) => `<th scope="col" abbr="${escapeHtml(weekdayLong[index])}">${escapeHtml(name.replace(".", ""))}</th>`).join("");
+      const dayHeaders = weekdayShort.map((name, index) => `<th scope="col" ${columns[index]} abbr="${escapeHtml(weekdayLong[index])}">${escapeHtml(name.replace(".", ""))}</th>`).join("");
       const head = `<tr>${weekHeader}${dayHeaders}</tr>`;
       if (dom.head.innerHTML !== head)
         dom.head.innerHTML = head;
@@ -1712,7 +1716,7 @@
         this.#gridKey = gridKey;
         dom.body.innerHTML = weeks.map((week) => {
           const weekNumber = showWeeks ? `<th scope="row" class="dp-week-number">${isoWeekNumber(week[0])}</th>` : "";
-          const cells = week.map((date) => `<td class="dp-day" data-date="${date}"><span class="dp-day-number" aria-hidden="true">${Number(date.slice(8, 10))}</span><span class="dp-day-extra" aria-hidden="true"></span></td>`).join("");
+          const cells = week.map((date, index) => `<td class="dp-day" data-date="${date}" ${columns[index]}><span class="dp-day-number" aria-hidden="true">${Number(date.slice(8, 10))}</span><span class="dp-day-extra" aria-hidden="true"></span></td>`).join("");
           return `<tr>${weekNumber}${cells}</tr>`;
         }).join("");
         if (dayFocused) {

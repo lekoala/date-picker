@@ -88,6 +88,33 @@ test("first-day=7 aligns the grid exactly like first-day=0", async ({ page }) =>
   expect(layout.iso.headers).not.toEqual(layout.monday.headers);
 });
 
+test("weekend styling follows weekdays and respects day states", async ({ page }) => {
+  const calendar = page.locator("#inline");
+  const day = (date) => calendar.locator(`[data-date="${date}"]`);
+  const teal = "rgb(8, 115, 107)";
+  for (const firstDay of [1, 7, 3]) {
+    await calendar.evaluate((element, first) => {
+      element.showWeekNumbers = true;
+      element.firstDay = first;
+    }, firstDay);
+    await expect(calendar.locator("thead [data-weekend]")).toHaveCount(2);
+    await expect(calendar.locator("tbody [data-weekend]")).toHaveCount(12);
+    await expect(calendar.locator('th[data-weekday="6"]')).toHaveCSS("color", teal);
+    await expect(day("2026-09-05")).toHaveCSS("color", teal);
+    await expect(day("2026-09-06")).toHaveAttribute("data-weekday", "0");
+    await expect(day("2026-09-06")).toHaveCSS("color", teal);
+    await expect(day("2026-09-07")).not.toHaveAttribute("data-weekend");
+  }
+  await calendar.evaluate((element) => {
+    element.value = "2026-09-05";
+    element.isDateDisabled = (date) => date === "2026-09-06";
+    element.highlightedRange = { start: "2026-09-12", end: "2026-09-14" };
+  });
+  for (const date of ["2026-09-05", "2026-09-06", "2026-09-12", "2026-09-13", "2026-10-03"]) {
+    await expect(day(date)).not.toHaveCSS("color", teal);
+  }
+});
+
 test("show-week-numbers renders only in a Monday-first grid", async ({ page }) => {
   const counts = await page.evaluate(() => {
     const make = (attr) => {
@@ -357,10 +384,26 @@ test("month/year controls render at equal heights in a compact header", async ({
   expect(Math.abs(heights.month - heights.prev)).toBeLessThanOrEqual(1);
 });
 
+test("adjacent days keep full hit targets around inset fills", async ({ page }) => {
+  const selected = page.locator('#inline [data-date="2026-09-10"]');
+  const next = page.locator('#inline [data-date="2026-09-17"]');
+  await next.hover();
+  for (const cell of [selected, next]) {
+    await expect(cell).toHaveCSS("background-clip", "padding-box");
+    await expect(cell).toHaveCSS("border-top-width", "2px");
+  }
+  const box = await selected.boundingBox();
+  expect(box.height).toBe(44);
+  expect((await next.boundingBox()).y).toBe(box.y + 44);
+  await page.mouse.click(box.x + 22, box.y + 45);
+  await expect(page.locator("#inline")).toHaveAttribute("value", "2026-09-17");
+});
+
 // border-spacing also separates the outer rows from the table edge: the last
 // week sat one --dp-row-gap above the panel padding, so the bottom air read
 // larger than the top, and the header gap was larger than its token.
 test("the week rows add no row gap at the grid's outer edges", async ({ page }) => {
+  await page.addStyleTag({ content: "#simple-picker date-calendar { --dp-row-gap: 6px; }" });
   await page.click("#simple-picker .dp-picker-button");
   await expect(page.locator("#simple-picker .dp-picker-panel")).toBeVisible();
   const air = await page.evaluate(() => {
@@ -496,7 +539,7 @@ test("a focused day draws an inner accent ring, inverted on accent-filled cells"
 
   // Selected day: the ring inverts so it stays readable on the accent fill.
   const selected = await ring("#inline", "2026-09-10");
-  expect(selected.offset).toBe("-2px");
+  expect(selected.offset).toBe("-5px");
   expect(selected.color).toBe(foreground);
 
   await page.evaluate(() => {
