@@ -56,7 +56,9 @@ on small screens. Scope this work to inline `<date-calendar>`.
   uses a button and CSS to hide other rows while preserving monthly navigation and loading.
 - [x] **Optional ISO week actions** — [`week-actions` and `weekactivate`](API.md#weekactivate)
   let an application open or highlight a week. Week numbers remain informational by default.
-- [ ] Verify week button discovery and row announcements with NVDA and VoiceOver before release.
+- [ ] Verify week button discovery and row announcements with NVDA and VoiceOver. Deferred past 0.8:
+  the optional `week-actions` ships with automated keyboard coverage, and the rest of the
+  manual pass stays open in [AT-CHECKLIST.md](AT-CHECKLIST.md#week-actions).
 - [ ] **Swipe experiment** — test horizontal paging on mobile alongside
   vertical scrolling, zoom and day taps. Keep buttons and keyboard navigation
   available.

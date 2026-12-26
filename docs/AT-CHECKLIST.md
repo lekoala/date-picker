@@ -40,6 +40,18 @@ Release decision (0.1.0): the human reader/OS pairings below are **deferred past
 - [ ] [manual] The mini calendar + `calendar-view` demo announces both parts; activating a day announces the agenda navigation.
 - [ ] [manual] Month/year navigation and source loading announcements are not clipped or repeated twice.
 
+## Week actions
+
+Release decision (0.8.0): the manual items still open are **deferred past 0.8**, NVDA included. Checked items were heard with VoiceOver only (see [Record](#record)). `week-actions` is optional and off by default. Use demo card 13; on keyboards that reserve F2 for a hardware control, press Fn+F2.
+
+- [x] [auto] F2 moves focus from a day to its week button, Enter activates it and Escape returns to the day.
+- [ ] [manual] The F2 hint is announced when entering the grid. The demo sets `aria-describedby` on `<date-calendar>`, which has no role, so a reader may skip it.
+- [ ] [manual] Moving between rows announces the week without excessive repetition (the row header and its button share one name).
+- [x] [manual] The focused button announces its week, year and role.
+- [x] [manual] Activating a week in the demo announces the result once. VoiceOver read `<output>` updates twice, so the demo uses `role="status"`.
+- [ ] [manual] Escape announces the day again.
+- [ ] [manual] The button can be reached and activated with the reader's own navigation, without F2.
+
 ## Form & lifecycle
 
 - [x] [auto] Typing a valid localized date updates the field validation state (no stale invalid message).
@@ -60,4 +72,5 @@ Run once per supported screen reader pairing, then add the date, the pair (OS + 
 
 | Date | OS / reader / browser | Result | Regression issues |
 | --- | --- | --- | --- |
+| 2026-12-26 | macOS 26.7.3 / VoiceOver / Safari 27.2 | Partial: week button name and result announcement only ([Week actions](#week-actions)) | None |
 |  |  | ✅ / ❌ |  |
