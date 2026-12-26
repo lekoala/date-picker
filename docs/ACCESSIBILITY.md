@@ -43,8 +43,10 @@ Weekday headings use visible short labels plus a full `abbr` value.
 
 With `show-week-numbers week-actions`, each actionable row header contains a native
 button named using `messages.week`, the ISO number and week year. Buttons have
-`tabindex="-1"`. Provide a visible F2 hint as in the demo. Check shortcut
-discovery, row announcements and return focus with NVDA and VoiceOver before release.
+`tabindex="-1"`. Provide a visible F2 hint as in the demo, and mention
+Fn+F2: many Mac and laptop keyboards reserve F2 for a hardware control. Shortcut
+discovery, row announcements and return focus have not been checked with NVDA or
+VoiceOver yet; the open items are in [AT-CHECKLIST.md](AT-CHECKLIST.md#week-actions).
 
 Moving focus never changes selection. Each cell that actually receives focus dispatches `datefocus`, so an application can follow keyboard navigation without reading internal DOM classes; hover never dispatches it, and assigning `focusedDate` without moving focus stays silent.
 
