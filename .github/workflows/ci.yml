@@ -10,6 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
+        with:
+          # Single source of truth: package.json `packageManager`.
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run verify
 
@@ -34,6 +37,9 @@ jobs:
       - name: Install unzip
         run: apt-get update && apt-get install -y --no-install-recommends unzip
       - uses: oven-sh/setup-bun@v2
+        with:
+          # Single source of truth: package.json `packageManager`.
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       # No `bun run sync` here: dist is committed (guarded by check:generated in
       # the verify job) and the browser fixtures load /src, so a per-shard build
