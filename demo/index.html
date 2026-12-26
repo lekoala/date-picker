@@ -27,7 +27,8 @@
     #solo-picker { width: min(100%, 24rem); }
     .range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
     .range date-picker { width: 100%; }
-    output { display: block; margin-block-start: .75rem; padding: .6rem; background: color-mix(in srgb, CanvasText 5%, Canvas); border-radius: .5rem; }
+    /* role=status rather than <output>: VoiceOver reads an <output> update twice. */
+    .state { margin-block-start: .75rem; padding: .6rem; background: color-mix(in srgb, CanvasText 5%, Canvas); border-radius: .5rem; }
     .hint { font-size: .85em; color: color-mix(in srgb, CanvasText 65%, Canvas); margin-block: .5rem 0; }
     kbd { font: inherit; padding: 0 .3em; border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas); border-radius: .25em; }
     .availability { display: inline-flex; gap: 2px; }
@@ -101,7 +102,7 @@
     <section class="card">
       <h2>1. Inline selector</h2>
       <date-calendar id="inline" value="2026-09-10" display="2026-09" fixed-weeks></date-calendar>
-      <output id="inline-state">value: 2026-09-10</output>
+      <div class="state" role="status" id="inline-state">value: 2026-09-10</div>
     </section>
 
     <section class="card">
@@ -116,7 +117,7 @@
         <button type="submit">Submit</button>
       </form>
       <p class="hint">Keyboard: the calendar opens when the field is focused. <kbd>↓</kbd> enters the grid, <kbd>Enter</kbd> picks a date, <kbd>Esc</kbd> closes and returns focus. From the calendar icon, <kbd>Enter</kbd> drops focus into the calendar.</p>
-      <output id="form-state">submitted ISO value appears here</output>
+      <div class="state" role="status" id="form-state">submitted ISO value appears here</div>
     </section>
 
     <section class="card">
@@ -131,7 +132,7 @@
         <button type="submit">Submit</button>
       </form>
       <p class="hint">The format comes from the locale, not from the value: <code>ko-KR</code> displays <code>2026. 09. 06.</code> and the field retypes that exact string, literal spaces included (bounded to one formatted value). The canonical value stays <code>YYYY-MM-DD</code>.</p>
-      <output id="korean-state">submitted ISO value appears here</output>
+      <div class="state" role="status" id="korean-state">submitted ISO value appears here</div>
     </section>
 
     <section class="card">
@@ -152,7 +153,7 @@
         </div>
         <button type="submit">Submit</button>
       </form>
-      <output id="format-state">submitted values appear here</output>
+      <div class="state" role="status" id="format-state">submitted values appear here</div>
     </section>
 
     <section class="card">
@@ -175,7 +176,7 @@
           </date-picker>
         </label>
       </div>
-      <output id="range-state"></output>
+      <div class="state" role="status" id="range-state"></div>
     </section>
 
     <section class="card">
@@ -188,7 +189,7 @@
       <h2>6. Highlighted range</h2>
       <p>Presentation only: <code>highlightedRange</code> paints the band without touching <code>value</code>, <code>selection</code> or <code>focusedDate</code>.</p>
       <date-calendar id="stay-calendar" display="2026-09" selection="none" fixed-weeks></date-calendar>
-      <output id="stay-state">click a start date, then an end date</output>
+      <div class="state" role="status" id="stay-state">click a start date, then an end date</div>
     </section>
 
     <section class="card">
@@ -199,7 +200,7 @@
         <input id="stay-start" data-range-start name="arrival" aria-label="Arrival">
         <input id="stay-end" data-range-end name="departure" aria-label="Departure">
       </date-picker>
-      <output id="stay-picker-state">range: — → —</output>
+      <div class="state" role="status" id="stay-picker-state">range: — → —</div>
     </section>
 
     <section class="card">
@@ -215,7 +216,7 @@
         </label>
         <button type="submit">Submit</button>
       </form>
-      <output id="time-state">submitted values appear here</output>
+      <div class="state" role="status" id="time-state">submitted values appear here</div>
     </section>
 
     <section class="card">
@@ -231,7 +232,7 @@
         <input type="hidden" id="solo-datetime" name="appointment">
         <button type="submit">Submit</button>
       </form>
-      <output id="solo-state">submitted values appear here</output>
+      <div class="state" role="status" id="solo-state">submitted values appear here</div>
     </section>
 
     <section class="card">
@@ -239,7 +240,7 @@
       <p>Click a week number to highlight Monday through Sunday. The demo uses <code>weekactivate</code> to set <code>highlightedRange</code>.</p>
       <date-calendar id="weeks" display="2026-12" selection="none" show-week-numbers week-actions aria-describedby="weeks-help"></date-calendar>
       <p class="hint" id="weeks-help">From a day, press <kbd>F2</kbd> (<kbd>Fn</kbd>+<kbd>F2</kbd> on many laptops) to focus its week number, <kbd>Enter</kbd> to highlight it and <kbd>Esc</kbd> to return.</p>
-      <output id="weeks-state"></output>
+      <div class="state" role="status" id="weeks-state"></div>
     </section>
 
     <section class="card" style="grid-column: 1 / -1;">
