@@ -248,7 +248,7 @@ When a load ends (`dateloadend` or `dateloaderror`), the picker revalidates the 
 - an `editing` field is left alone: a load never commits a draft the user has not committed;
 - a committed value is rechecked against the new availability. A value the source now refuses keeps its text and hidden ISO, since a load never changes a value, but it reports `unavailableDate` and `aria-invalid`, so native validation blocks the submission until the value changes.
 
-Revalidation reads availability; it never requests a load. Only a user action requests one (a typed commit, a pick on an unknown day) or `validate()`, so a failing source cannot cause a retry loop, and a click after a failed load is how the user retries. A pick that requested a load is never replayed when the load ends.
+Revalidation reads availability; it never requests a load. Only a user action (a typed commit, a pick on an unknown day), `validate()` or a new picker `source` requests one, so a failing source cannot cause a retry loop, and a click after a failed load is how the user retries. A pick that requested a load is never replayed when the load ends.
 
 A draft stops being pending as soon as it is edited, replaced by a programmatic `value`/`range`, restored by a form reset, or torn down. Nothing remembers it: the load that ends later only finds the current state.
 
@@ -256,7 +256,7 @@ Known limitation: a pending draft whose load no longer runs stays pending, becau
 
 `validate()` is the one public operation that waits, and it waits without deciding. It commits every field the user edited synchronously (an untouched application value is not re-committed, so it keeps its hidden ISO), requests the loads of every date still unknown one month at a time (the calendar runs one load at a time; a range may need two), awaits them, then re-runs the same synchronous revalidation as a load end and resolves with native validity. Nothing decided before the wait is applied after it; if the picker was disconnected meanwhile, it only reads native validity.
 
-Configuration changes are narrower operations. Changing `min`/`max`, `dateState` or `isDateDisabled` propagates that rule and revalidates the current state synchronously; it never commits an `editing` draft and never waits for a load. Replacing `source` invalidates the source cache and reloads the displayed month; assigning the same source identity is a no-op, with `refreshSource()` as the explicit invalidation path.
+Configuration changes are narrower operations. Changing `min`/`max`, `dateState` or `isDateDisabled` propagates that rule and revalidates the current state synchronously; it never commits an `editing` draft and never waits for a load. Replacing `source` invalidates the source cache and reloads the displayed month; on a picker, it also requests the months of committed or pending dates still unknown, one at a time, so a refused value blocks submission wherever the calendar is, then the displayed month again if those loads cancelled it; assigning the same source identity is a no-op, with `refreshSource()` as the explicit invalidation path.
 
 `activateDate()` is synchronous; its boolean result may still be awaited. `ensureDate()` stays the public way to load a month before activating one of its dates.
 

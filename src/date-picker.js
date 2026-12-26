@@ -535,7 +535,12 @@ export class DatePickerElement extends HTMLElement {
     if (next === this.#source) return;
     this.#source = next;
     if (this.#calendar) this.#calendar.source = this.#source;
-    if (this.#session) this.#constraintsChanged();
+    if (this.#session) {
+      this.#constraintsChanged();
+      // The new source has not answered for the committed dates yet, and they
+      // may sit outside the displayed month.
+      void this.#loadUnknownDates();
+    }
   }
 
   /** @public @returns {import("./date-calendar.js").DateStateResolver | null} */
@@ -1501,17 +1506,9 @@ export class DatePickerElement extends HTMLElement {
       if (field.isDirty) this.#commitEntry(field);
       else field.recheck();
     }
-    // Wait for every date still unknown, one month at a time: the calendar
-    // runs one load at a time and a newer load cancels the older one.
-    const calendar = this.#calendar;
-    for (const [index, date] of this.#unknownDates().entries()) {
-      // The second bound may have changed while the first loaded. A different
-      // day in the same month still needs the same request.
-      if (index > 0 && !this.#unknownDates().some((current) => monthKey(current) === monthKey(date))) break;
-      await calendar?.ensureDate(date);
-      // Disconnected meanwhile: read, never write into a rebuilt instance.
-      if (!session || session.signal.aborted) return nativeValidity();
-    }
+    await this.#loadUnknownDates();
+    // Disconnected meanwhile: read, never write into a rebuilt instance.
+    if (!session || session.signal.aborted) return nativeValidity();
     // Nothing decided before the wait is applied: re-read the current state.
     this.#revalidateCurrent();
     // A programmatic time change resyncs here. The date order needs nothing:
@@ -1521,6 +1518,32 @@ export class DatePickerElement extends HTMLElement {
       this.#revalidateTimeOrder("end");
     }
     return nativeValidity();
+  }
+
+  /** Load every date still unknown, one month at a time: the calendar runs one
+   * load at a time and a newer load cancels the older one. Writes availability
+   * only; each load end revalidates the current state.
+   * @returns {Promise<void>} */
+  async #loadUnknownDates() {
+    const session = this.#session;
+    const calendar = this.#calendar;
+    const source = this.#source;
+    if (!session || !calendar) return;
+    let displaced = false;
+    for (const [index, date] of this.#unknownDates().entries()) {
+      // The second bound may have changed while the first loaded. A different
+      // day in the same month still needs the same request.
+      if (index > 0 && !this.#unknownDates().some((current) => monthKey(current) === monthKey(date))) break;
+      if (monthKey(date) !== calendar.display) displaced = true;
+      await calendar.ensureDate(date);
+      if (session.signal.aborted) return;
+      // The source was replaced meanwhile: start over from the current state,
+      // which joins its running load instead of cancelling it.
+      if (this.#source !== source) return this.#loadUnknownDates();
+    }
+    // Loading another month may have cancelled the displayed month's own load.
+    // A displayed month that failed by itself is not retried.
+    if (displaced && !this.#unknownDates().length) void calendar.ensureDate(`${calendar.display}-01`);
   }
 
   /** Dates whose availability is still unknown, one per month: a pending
