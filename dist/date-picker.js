@@ -2941,8 +2941,10 @@
       this.#source = next;
       if (this.#calendar)
         this.#calendar.source = this.#source;
-      if (this.#session)
+      if (this.#session) {
         this.#constraintsChanged();
+        this.#loadUnknownDates();
+      }
     }
     get dateState() {
       return this.#dateState;
@@ -3638,20 +3640,26 @@
         else
           field.recheck();
       }
-      const calendar = this.#calendar;
-      for (const [index, date] of this.#unknownDates().entries()) {
-        if (index > 0 && !this.#unknownDates().some((current) => monthKey(current) === monthKey(date)))
-          break;
-        await calendar?.ensureDate(date);
-        if (!session || session.signal.aborted)
-          return nativeValidity();
-      }
+      await this.#loadUnknownDates();
+      if (!session || session.signal.aborted)
+        return nativeValidity();
       this.#revalidateCurrent();
       if (!this.#rangeMode()) {
         this.#revalidateTimeOrder("start");
         this.#revalidateTimeOrder("end");
       }
       return nativeValidity();
+    }
+    async #loadUnknownDates() {
+      const session = this.#session;
+      const calendar = this.#calendar;
+      for (const [index, date] of this.#unknownDates().entries()) {
+        if (index > 0 && !this.#unknownDates().some((current) => monthKey(current) === monthKey(date)))
+          break;
+        await calendar?.ensureDate(date);
+        if (!session || session.signal.aborted)
+          return;
+      }
     }
     #unknownDates() {
       const calendar = this.#calendar;

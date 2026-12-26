@@ -13,13 +13,14 @@
 - The collapsed mini-calendar demo follows external agenda navigation when focus is outside the mini calendar.
 - Calendars with ISO week numbers now share the available width equally across all eight columns.
 - Calendar rows now default to zero spacing. Hover and single-date selection fills are inset by 2px, keeping the full 44px target and continuous range bands. Set `--dp-row-gap: 0.375rem` to restore the previous row spacing.
+- The border marking today is now 2px wide instead of 1px, except in forced colors.
 - The mini-calendar demo shades weekends continuously across weeks using `data-weekend`.
 - Tooling updated to Bun 1.5.0.
-- `dist/date-picker.min.css` and the standalone bundle now use Bun's grammar-aware CSS minifier. Modern syntax is preserved and the shipped stylesheet shrinks by about 5%.
+- `dist/date-picker.min.css` and the standalone bundle now use Bun's grammar-aware CSS minifier. Modern syntax is preserved and the output is about 5% smaller for the same source.
 
 ### Fixed
 
-- Changing `min`/`max`, `dateState`, `isDateDisabled` or `source` revalidates the current state without committing a draft still being edited; the configuration propagation is limited to the property that changed.
+- Changing `min`/`max`, `dateState`, `isDateDisabled` or `source` revalidates the current state without committing a draft still being edited; the configuration propagation is limited to the property that changed. Assigning a new picker `source` still loads the months of dates already committed, so a date it refuses blocks submission even outside the displayed month.
 - Assigning the same `source` identity no longer invalidates its loaded availability ranges; `refreshSource()` remains the explicit reload path.
 - A cancelled form reset restores nothing even when cancellation happens during a real reset-button activation, and a `value`/`range` assigned in a reset listener or after `form.reset()` is reapplied rather than overwritten by the deferred restore.
 - Form reset is followed in the form's shadow root; resets made before the same deferred restoration are finalized as one period, so a cancelled reset cannot erase an accepted reset or the failure information of a pending draft.

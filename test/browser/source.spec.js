@@ -368,3 +368,33 @@ test("an unrelated constraint change preserves known source availability", async
   expect(state.immediate).toEqual({ calls: state.before.calls, valid: false });
   expect(state.later).toEqual({ calls: state.before.calls, valid: false });
 });
+
+for (const mode of ["range", "single"]) {
+  test(`assigning a source checks committed dates outside the displayed month (${mode})`, async ({
+    page,
+  }) => {
+    const sent = await page.evaluate(async (kind) => {
+      const form = document.createElement("form");
+      form.innerHTML =
+        kind === "range"
+          ? '<date-picker range><input data-range-start name="a" value="2026-03-10"><input data-range-end name="b" value="2026-05-15"></date-picker>'
+          : '<date-picker value="2026-05-15"><input name="a"></date-picker>';
+      document.body.append(form);
+      const picker = form.querySelector("date-picker");
+      picker.calendar.display = "2026-08";
+      let submitted = false;
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        submitted = true;
+      });
+      picker.source = async ({ start, end }) => ({
+        dates: start <= "2026-05-15" && "2026-05-15" <= end ? { "2026-05-15": { disabled: true } } : {},
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      form.requestSubmit();
+      form.remove();
+      return submitted;
+    }, mode);
+    expect(sent).toBe(false);
+  });
+}
