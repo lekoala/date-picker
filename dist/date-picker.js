@@ -1,4 +1,4 @@
-/*** @lekoala/date-picker v0.7.0 - https://github.com/lekoala/date-picker ***/
+/*** @lekoala/date-picker v0.8.0 - https://github.com/lekoala/date-picker ***/
 (() => {
   // src/date.js
   var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -3403,7 +3403,7 @@
       const resetPeriod = this.#resetPeriod;
       let interrupted = false;
       for (const field of this.#fields) {
-        if (field.status === "pending") {
+        if (field.status === "pending" || field.status === "invalid") {
           if (resetPeriod) {
             interrupted = true;
             continue;

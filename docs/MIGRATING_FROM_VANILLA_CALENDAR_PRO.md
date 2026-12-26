@@ -1,13 +1,13 @@
 # Migrating from Vanilla Calendar Pro
 
 This guide targets the Vanilla Calendar Pro 3.x flat-options API (checked against
-the 3.4.3 source tree), `@lekoala/date-picker` 0.7.x and
+the 3.4.3 source tree), `@lekoala/date-picker` 0.8.x and
 `@lekoala/calendar` 0.6.x. Older Vanilla Calendar Pro releases use different
 option shapes; consult their versioned documentation before applying the examples.
 
-**Version note.** The ISO week actions and animated mini-calendar demo are
-in [Unreleased](../CHANGELOG.md#unreleased). The 0.7.0 calendar
-displays ISO week numbers as labels only.
+**Version note.** The ISO week actions and animated mini-calendar demo require
+`@lekoala/date-picker` 0.8.0 or later. The 0.7.x calendar displays ISO week
+numbers as labels only.
 
 **Choose the right component first.** This is not a drop-in replacement.
 Vanilla Calendar Pro is primarily a date/time picker. The LeKoala packages
@@ -128,7 +128,7 @@ does not implicitly select a date.
 | `onChangeToInput` | `valuechange`, or native input/change events as appropriate |
 | `onClickArrow`, `onClickMonth`, `onClickYear` | `displaychange` if the intent is to observe navigation |
 | `onShow`, `onHide` | `open`, `close` on `<date-picker>` |
-| `onClickWeekNumber` | `show-week-numbers week-actions` and [`weekactivate`](API.md#weekactivate) on a Monday-first inline calendar (unreleased) |
+| `onClickWeekNumber` | `show-week-numbers week-actions` and [`weekactivate`](API.md#weekactivate) on a Monday-first inline calendar |
 | `onClickWeekDay` | No equivalent interactive weekday header callback |
 
 Do not mechanically map `dateMin` to `min`: Vanilla Calendar Pro distinguishes

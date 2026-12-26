@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-26
 
 ### Added
 
@@ -20,6 +20,7 @@
 ### Fixed
 
 - Changing `min`/`max`, `dateState`, `isDateDisabled` or `source` revalidates the current state without committing a draft still being edited; the configuration propagation is limited to the property that changed.
+- A committed invalid draft is re-evaluated when constraints or loaded availability change, so a date that becomes allowed no longer keeps a stale validation error and empty hidden ISO value.
 - Assigning the same `source` identity no longer invalidates its loaded availability ranges; `refreshSource()` remains the explicit reload path.
 - A cancelled form reset restores nothing even when cancellation happens during a real reset-button activation, and a `value`/`range` assigned in a reset listener or after `form.reset()` is reapplied rather than overwritten by the deferred restore.
 - Form reset is followed in the form's shadow root; resets made before the same deferred restoration are finalized as one period, so a cancelled reset cannot erase an accepted reset or the failure information of a pending draft.
