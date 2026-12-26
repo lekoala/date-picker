@@ -1238,7 +1238,7 @@ test("#48 an accepted reset followed by a cancelled reset still restores the def
   });
 });
 
-test("#49 a committed invalid draft is revalidated when constraints loosen", async ({ page }) => {
+test("#49 a failed committed draft stays terminal until validate()", async ({ page }) => {
   const input = page.locator("#life-single-input");
   await page.evaluate(() => {
     document.getElementById("life-single").max = "2026-09-10";
@@ -1246,6 +1246,10 @@ test("#49 a committed invalid draft is revalidated when constraints loosen", asy
   });
   await input.fill("2026-09-12");
   await input.blur();
+
+  await page.evaluate(() => {
+    document.getElementById("life-single").max = "2026-09-30";
+  });
   expect(await snapshotSingle(page)).toMatchObject({
     value: "2026-09-01",
     text: "2026-09-12",
@@ -1254,10 +1258,8 @@ test("#49 a committed invalid draft is revalidated when constraints loosen", asy
     events: [],
   });
 
-  await page.evaluate(() => {
-    document.getElementById("life-single").max = "2026-09-30";
-  });
-  expect(await snapshotSingle(page)).toEqual({
+  await page.evaluate(() => document.getElementById("life-single").validate());
+  expect(await snapshotSingle(page)).toMatchObject({
     value: "2026-09-12",
     text: "2026-09-12",
     hidden: "2026-09-12",

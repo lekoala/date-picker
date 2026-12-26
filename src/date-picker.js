@@ -1170,17 +1170,17 @@ export class DatePickerElement extends HTMLElement {
   }
 
   /**
-   * Revalidate the current state after a load (§11.1): a pending or invalid
-   * field re-commits its current text, a committed value is rechecked, a draft
-   * the user is still editing is left alone. Nothing here requests a load, so
-   * a failing source cannot cause a retry loop.
+   * Revalidate the current state after a load (§11.1): a pending field
+   * re-commits its current text, a committed value is rechecked, a draft the
+   * user is still editing is left alone. Nothing here requests a load, so a
+   * failing source cannot cause a retry loop.
    * @param {{start: string, end: string}[]} [failed] ranges of loads that failed
    */
   #revalidateCurrent(failed) {
     const resetPeriod = this.#resetPeriod;
     let interrupted = false;
     for (const field of this.#fields) {
-      if (field.status === "pending" || field.status === "invalid") {
+      if (field.status === "pending") {
         if (resetPeriod) {
           interrupted = true;
           continue;

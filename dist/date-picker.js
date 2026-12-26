@@ -3403,7 +3403,7 @@
       const resetPeriod = this.#resetPeriod;
       let interrupted = false;
       for (const field of this.#fields) {
-        if (field.status === "pending" || field.status === "invalid") {
+        if (field.status === "pending") {
           if (resetPeriod) {
             interrupted = true;
             continue;
