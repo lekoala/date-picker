@@ -3653,13 +3653,23 @@
     async #loadUnknownDates() {
       const session = this.#session;
       const calendar = this.#calendar;
+      const source = this.#source;
+      if (!session || !calendar)
+        return;
+      let displaced = false;
       for (const [index, date] of this.#unknownDates().entries()) {
         if (index > 0 && !this.#unknownDates().some((current) => monthKey(current) === monthKey(date)))
           break;
-        await calendar?.ensureDate(date);
-        if (!session || session.signal.aborted)
+        if (monthKey(date) !== calendar.display)
+          displaced = true;
+        await calendar.ensureDate(date);
+        if (session.signal.aborted)
           return;
+        if (this.#source !== source)
+          return this.#loadUnknownDates();
       }
+      if (displaced && !this.#unknownDates().length)
+        calendar.ensureDate(`${calendar.display}-01`);
     }
     #unknownDates() {
       const calendar = this.#calendar;

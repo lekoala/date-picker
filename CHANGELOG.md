@@ -16,7 +16,7 @@
 - The border marking today is now 2px wide instead of 1px, except in forced colors.
 - The mini-calendar demo shades weekends continuously across weeks using `data-weekend`.
 - Tooling updated to Bun 1.5.0.
-- `dist/date-picker.min.css` and the standalone bundle now use Bun's grammar-aware CSS minifier. Modern syntax is preserved and the output is about 5% smaller for the same source.
+- `dist/date-picker.min.css` and the CSS embedded in the standalone bundle now use Bun's grammar-aware CSS minifier. Modern syntax is preserved and the minified CSS is about 5% smaller for the same source.
 
 ### Fixed
 

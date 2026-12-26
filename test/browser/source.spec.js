@@ -398,3 +398,54 @@ for (const mode of ["range", "single"]) {
     expect(sent).toBe(false);
   });
 }
+
+test("replacing a source mid-load still checks both committed bounds", async ({ page }) => {
+  const sent = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<date-picker range><input data-range-start name="a" value="2026-03-10"><input data-range-end name="b" value="2026-05-15"></date-picker>';
+    document.body.append(form);
+    const picker = form.querySelector("date-picker");
+    picker.calendar.display = "2026-03";
+    let submitted = false;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submitted = true;
+    });
+    picker.source = (_range, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    await wait(0);
+    picker.source = async ({ start, end }) => {
+      await wait(20);
+      return {
+        dates: start <= "2026-03-10" && "2026-03-10" <= end ? { "2026-03-10": { disabled: true } } : {},
+      };
+    };
+    await wait(150);
+    form.requestSubmit();
+    form.remove();
+    return submitted;
+  });
+  expect(sent).toBe(false);
+});
+
+test("checking committed dates keeps the displayed month loaded", async ({ page }) => {
+  const disabled = await page.evaluate(async () => {
+    const picker = document.createElement("date-picker");
+    picker.setAttribute("value", "2026-05-15");
+    picker.innerHTML = '<input name="displayed">';
+    document.body.append(picker);
+    picker.calendar.display = "2026-08";
+    picker.source = async ({ start, end }) => ({
+      dates: start <= "2026-08-12" && "2026-08-12" <= end ? { "2026-08-12": { disabled: true } } : {},
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const state = picker.calendar.querySelector('[data-date="2026-08-12"]').getAttribute("data-disabled");
+    picker.remove();
+    return state;
+  });
+  expect(disabled).toBe("true");
+});
