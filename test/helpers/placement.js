@@ -95,6 +95,38 @@ export function placementTests(path) {
     expect(box.x + box.width).toBeLessThanOrEqual(383);
   });
 
+  test("reopening measures the popup without the previous opening's height", async ({ page }) => {
+    await page.setViewportSize({ width: 500, height: 180 });
+    const first = await page.locator("#placement-picker").evaluate((picker) => {
+      picker.placement = "bottom-start";
+      picker.style.cssText = "position:fixed;left:20px;bottom:10px;width:160px";
+      picker.show({ moveFocus: false });
+      const panel = picker.querySelector(".dp-picker-panel");
+      const state = {
+        height: panel.getBoundingClientRect().height,
+        placement: panel.dataset.placement,
+      };
+      picker.hide();
+      return state;
+    });
+    expect(first.placement).toMatch(/^top-/);
+    expect(first.height).toBeLessThan(200);
+
+    await page.setViewportSize({ width: 500, height: 500 });
+    const second = await page.locator("#placement-picker").evaluate((picker) => {
+      picker.style.bottom = "auto";
+      picker.style.top = "300px";
+      picker.show({ moveFocus: false });
+      const panel = picker.querySelector(".dp-picker-panel");
+      return {
+        height: panel.getBoundingClientRect().height,
+        placement: panel.dataset.placement,
+      };
+    });
+    expect(second.placement).toMatch(/^top-/);
+    expect(second.height).toBeGreaterThan(250);
+  });
+
   test("range mode uses the configured placement on its shared popup", async ({ page }) => {
     const result = await page.locator("#placement-picker").evaluate((picker) => {
       picker.remove();

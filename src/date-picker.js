@@ -1604,6 +1604,7 @@ export class DatePickerElement extends HTMLElement {
         shiftPadding: 8,
         coordinateSpace,
       });
+    panel.style.removeProperty("--available-height");
     position();
     this.#stopTracking = autoUpdate(reference, panel, position);
     if (options.moveFocus !== false) {

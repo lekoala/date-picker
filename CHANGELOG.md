@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `@lekoala/floating` is updated to 0.3.2, with exact-fit and resize-tracking positioning fixes.
+
+### Fixed
+
+- A reopened picker popup clears the previous `--available-height` before measuring, so it can use the side that now has more room.
+
 ## 0.8.0 — 2026-12-26
 
 ### Added
