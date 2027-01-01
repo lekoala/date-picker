@@ -283,6 +283,64 @@ test("typing start past end keeps both values and flags the modified bound", asy
   );
 });
 
+test("a calendar pick refuses to continue a typed inversion", async ({ page }) => {
+  await page.evaluate(() => {
+    window.__events = { invalid: [], range: 0 };
+    const picker = document.getElementById("stay-picker");
+    picker.addEventListener("dateinvalid", (event) => window.__events.invalid.push(event.detail.date));
+    picker.addEventListener("rangechange", () => window.__events.range++);
+  });
+  await page.fill("#stay-start", "02/09/2026");
+  await page.locator("#stay-start").blur();
+  await page.fill("#stay-end", "01/09/2026");
+  await page.locator("#stay-end").blur();
+  expect(await page.evaluate(() => document.getElementById("stay-picker").range)).toEqual({
+    start: "2026-09-02",
+    end: "2026-09-01",
+  });
+  await page.evaluate(() => {
+    window.__events = { invalid: [], range: 0 };
+  });
+
+  await page.locator("#stay-start").focus();
+  await expect(page.locator("#stay-picker .dp-picker-panel")).toBeVisible();
+  await page.click('#stay-picker .dp-day[data-date="2026-09-03"]');
+  expect(await page.evaluate(() => document.getElementById("stay-picker").range)).toEqual({
+    start: "2026-09-02",
+    end: "2026-09-01",
+  });
+  await expect(page.locator("#stay-start")).toHaveValue("02/09/2026");
+  await expect(page.locator("#stay-end")).toHaveValue("01/09/2026");
+  await expect(page.locator("#stay-picker")).toHaveJSProperty("open", true);
+  expect(await page.evaluate(() => window.__events)).toEqual({ invalid: ["2026-09-03"], range: 0 });
+
+  await page.click('#stay-picker .dp-day[data-date="2026-09-01"]');
+  expect(await page.evaluate(() => document.getElementById("stay-picker").range)).toEqual({
+    start: "2026-09-01",
+    end: "2026-09-01",
+  });
+  expect(await page.evaluate(() => window.__events.range)).toBe(1);
+});
+
+test("a refused no-op pick keeps the inversion error on its modified bound", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("stay-picker").range = { start: "2026-09-10", end: "2026-09-15" };
+  });
+  await page.fill("#stay-end", "05/09/2026");
+  await page.locator("#stay-end").blur();
+  const endError = await page.locator("#stay-end").evaluate((input) => input.validationMessage);
+  expect(endError).not.toBe("");
+
+  await page.locator("#stay-start").focus();
+  await page.click('#stay-picker .dp-day[data-date="2026-09-10"]');
+  expect(await page.evaluate(() => document.getElementById("stay-picker").range)).toEqual({
+    start: "2026-09-10",
+    end: "2026-09-05",
+  });
+  await expect(page.locator("#stay-start")).toHaveJSProperty("validationMessage", "");
+  await expect(page.locator("#stay-end")).toHaveJSProperty("validationMessage", endError);
+});
+
 test("picking start with an uneditable end closes and never edits the end", async ({ page }) => {
   await page.evaluate(() => {
     document.getElementById("stay-end").readOnly = true;

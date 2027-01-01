@@ -953,7 +953,12 @@ export class DatePickerElement extends HTMLElement {
     this.#activeEndpoint = transition.activeEndpoint;
     /** @type {import("./date-field.js").DateFieldController[]} */
     const moved = [];
-    for (const which of transition.changedEndpoints) {
+    // The picked endpoint is included even when its canonical value does not
+    // move, so the interaction still accepts that endpoint over a dirty draft.
+    const affected = transition.changedEndpoints.includes(transition.endpoint)
+      ? transition.changedEndpoints
+      : [...transition.changedEndpoints, transition.endpoint];
+    for (const which of affected) {
       const field = fields[which === "end" ? 1 : 0];
       const next = which === "end" ? transition.range.end : transition.range.start;
       if (!field) continue;
@@ -965,8 +970,8 @@ export class DatePickerElement extends HTMLElement {
     }
     this.#syncHighlight();
     this.#refreshButtonLabel();
-    this.#blameOrder(transition.endpoint);
     if (!moved.length) return;
+    this.#blameOrder(transition.endpoint);
     this.#emitRangeChange();
     for (const field of moved) {
       this.#notify(field.input, new Event("input", { bubbles: true }));

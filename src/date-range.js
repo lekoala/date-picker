@@ -108,15 +108,24 @@ export function projectRange(state, date, editable = () => true) {
     range: { start, end },
     activeEndpoint,
   });
+  /** @param {DateRange} range @returns {("start" | "end")[]} */
+  const changesFor = (range) => {
+    /** @type {("start" | "end")[]} */
+    const changed = [];
+    if (range.start !== start) changed.push("start");
+    if (range.end !== end) changed.push("end");
+    return changed;
+  };
   const complete = Boolean(start && end && compareDates(end, start) >= 0);
   if (complete && (compareDates(date, start) < 0 || compareDates(date, end) > 0)) {
     const endpoint = compareDates(date, start) < 0 ? "start" : "end";
     if (!editable(endpoint)) return refuse(endpoint);
+    const range = endpoint === "start" ? { start: date, end } : { start, end: date };
     return {
       status: "complete",
       endpoint,
-      changedEndpoints: [endpoint],
-      range: endpoint === "start" ? { start: date, end } : { start, end: date },
+      changedEndpoints: changesFor(range),
+      range,
       activeEndpoint: endpoint,
     };
   }
@@ -127,11 +136,12 @@ export function projectRange(state, date, editable = () => true) {
       // the whole pair rather than a single endpoint.
       if (!editable("start")) return refuse("start");
       if (!editable("end")) return refuse("end");
+      const range = { start: date, end: start };
       return {
         status: "complete",
         endpoint: "end",
-        changedEndpoints: ["start", "end"],
-        range: { start: date, end: start },
+        changedEndpoints: changesFor(range),
+        range,
         activeEndpoint: "end",
       };
     }
@@ -139,11 +149,12 @@ export function projectRange(state, date, editable = () => true) {
     // is refused rather than rewriting `start` behind the user's back.
     if (start && compareDates(date, start) < 0) return refuse("end");
     if (!editable("end")) return refuse("end");
+    const range = { start, end: date };
     return {
       status: start ? "complete" : "pending",
       endpoint: "end",
-      changedEndpoints: ["end"],
-      range: { start, end: date },
+      changedEndpoints: changesFor(range),
+      range,
       activeEndpoint: "end",
     };
   }
@@ -152,21 +163,27 @@ export function projectRange(state, date, editable = () => true) {
     // calendar interaction may produce an inverted pair, from either side.
     if (!editable("start")) return refuse("start");
     if (!editable("end")) return refuse("end");
+    const range = { start: end, end: date };
     return {
       status: "complete",
       endpoint: "start",
-      changedEndpoints: ["start", "end"],
-      range: { start: end, end: date },
+      changedEndpoints: changesFor(range),
+      range,
       activeEndpoint: "start",
     };
   }
+  // Text entry may leave an inverted pair. A start-side calendar pick that
+  // would keep that inversion is refused, just like the end-side rule above:
+  // interaction may repair the pair, never produce a new inverted one.
+  if (start && end && compareDates(date, end) > 0) return refuse("start");
   if (!editable("start")) return refuse("start");
   const canContinue = editable("end");
+  const range = { start: date, end };
   return {
     status: "pending",
     endpoint: "start",
-    changedEndpoints: ["start"],
-    range: { start: date, end },
+    changedEndpoints: changesFor(range),
+    range,
     activeEndpoint: canContinue ? "end" : activeEndpoint,
     // The range stays incomplete but must close: the next bound cannot
     // receive the complementary pick.

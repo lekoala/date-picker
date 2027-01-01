@@ -165,6 +165,7 @@
     "@biomejs/biome": "2.5.15",
     "@lekoala/calendar": "0.2.0",
     "@playwright/test": "1.64.0",
+    "fast-check": "5.0.1",
     "typescript": "7.0.2"
   },
   "dependencies": {
