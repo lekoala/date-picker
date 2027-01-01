@@ -9,6 +9,8 @@
 ### Fixed
 
 - A reopened picker popup clears the previous `--available-height` before measuring, so it can use the side that now has more room.
+- A calendar activation acting on a range left inverted by typing can no longer keep or create that inversion. A start-side pick past the inverted end is refused unchanged; picking a date consistent with the bound order repairs the pair.
+- A calendar activation that does not move a range bound no longer reassigns range-order validation to that bound.
 
 ## 0.8.0 — 2026-12-26
 

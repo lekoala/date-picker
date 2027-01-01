@@ -359,16 +359,25 @@
       range: { start, end },
       activeEndpoint
     });
+    const changesFor = (range) => {
+      const changed = [];
+      if (range.start !== start)
+        changed.push("start");
+      if (range.end !== end)
+        changed.push("end");
+      return changed;
+    };
     const complete = Boolean(start && end && compareDates(end, start) >= 0);
     if (complete && (compareDates(date, start) < 0 || compareDates(date, end) > 0)) {
       const endpoint = compareDates(date, start) < 0 ? "start" : "end";
       if (!editable(endpoint))
         return refuse(endpoint);
+      const range = endpoint === "start" ? { start: date, end } : { start, end: date };
       return {
         status: "complete",
         endpoint,
-        changedEndpoints: [endpoint],
-        range: endpoint === "start" ? { start: date, end } : { start, end: date },
+        changedEndpoints: changesFor(range),
+        range,
         activeEndpoint: endpoint
       };
     }
@@ -378,11 +387,12 @@
           return refuse("start");
         if (!editable("end"))
           return refuse("end");
+        const range = { start: date, end: start };
         return {
           status: "complete",
           endpoint: "end",
-          changedEndpoints: ["start", "end"],
-          range: { start: date, end: start },
+          changedEndpoints: changesFor(range),
+          range,
           activeEndpoint: "end"
         };
       }
@@ -390,11 +400,12 @@
         return refuse("end");
       if (!editable("end"))
         return refuse("end");
+      const range = { start, end: date };
       return {
         status: start ? "complete" : "pending",
         endpoint: "end",
-        changedEndpoints: ["end"],
-        range: { start, end: date },
+        changedEndpoints: changesFor(range),
+        range,
         activeEndpoint: "end"
       };
     }
@@ -403,22 +414,26 @@
         return refuse("start");
       if (!editable("end"))
         return refuse("end");
+      const range = { start: end, end: date };
       return {
         status: "complete",
         endpoint: "start",
-        changedEndpoints: ["start", "end"],
-        range: { start: end, end: date },
+        changedEndpoints: changesFor(range),
+        range,
         activeEndpoint: "start"
       };
     }
+    if (start && end && compareDates(date, end) > 0)
+      return refuse("start");
     if (!editable("start"))
       return refuse("start");
     const canContinue = editable("end");
+    const range = { start: date, end };
     return {
       status: "pending",
       endpoint: "start",
-      changedEndpoints: ["start"],
-      range: { start: date, end },
+      changedEndpoints: changesFor(range),
+      range,
       activeEndpoint: canContinue ? "end" : activeEndpoint,
       ...canContinue ? {} : { close: true }
     };
@@ -3235,7 +3250,8 @@
       this.#valueRevision += 1;
       this.#activeEndpoint = transition.activeEndpoint;
       const moved = [];
-      for (const which of transition.changedEndpoints) {
+      const affected = transition.changedEndpoints.includes(transition.endpoint) ? transition.changedEndpoints : [...transition.changedEndpoints, transition.endpoint];
+      for (const which of affected) {
         const field = fields[which === "end" ? 1 : 0];
         const next = which === "end" ? transition.range.end : transition.range.start;
         if (!field)
@@ -3248,9 +3264,9 @@
       }
       this.#syncHighlight();
       this.#refreshButtonLabel();
-      this.#blameOrder(transition.endpoint);
       if (!moved.length)
         return;
+      this.#blameOrder(transition.endpoint);
       this.#emitRangeChange();
       for (const field of moved) {
         this.#notify(field.input, new Event("input", { bubbles: true }));
